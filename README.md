@@ -1,0 +1,120 @@
+# Central de Atendimentos
+
+Plataforma web de registro de atendimentos do suporte técnico, com interface inspirada no Movidesk
+e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
+
+## O que ela faz
+
+- **Tickets numerados** `AAAAMMDD` + `NNNN` sequencial do dia → `202610020001`, `202610020002`…
+  (fuso America/Sao_Paulo; a sequência reinicia a cada dia; geração atômica, sem números repetidos).
+- **Abertura** com cliente (nome fantasia), título, descrição completa, solicitante, canal, categoria,
+  prioridade, status inicial, responsável e pessoas em acompanhamento.
+- **Anexos**: clique, arraste ou **cole prints com Ctrl+V** direto no texto (até 10 MB por arquivo).
+- **Linha do tempo** com registros de atendimento, notas internas e histórico automático de alterações.
+- **Painel**, filtros por status/prioridade/responsável, busca e **exportação CSV** (abre no Excel).
+- **Cadastro de clientes** e **equipe** (perfis Administrador e Agente).
+
+### Integração com o Trello
+
+| Na plataforma | No Trello |
+|---|---|
+| Ticket aberto | Card criado na lista do status: **`[202610020001] Nome Fantasia — Título do problema`** |
+| Descrição + dados do cliente | Descrição do card (com link de volta para a plataforma) |
+| Anexos (imagens, PDFs, etc.) | Anexos do card |
+| Cada registro / nota interna | Comentário no card |
+| Mudança de status | Card movido para a lista correspondente |
+| Prioridade | Etiqueta colorida (Baixa, Média, Alta, Urgente) |
+| Técnico responsável | Etiqueta **`Técnico: <nome>`** (uma cor por técnico) — use o filtro do Trello para ver só os cards dele |
+| Responsável e acompanhamento | Membros do card (e do quadro, se ainda não forem) |
+| **Card arrastado de lista no Trello** | Status do ticket atualizado aqui (a cada ~2 min ou em "Sincronizar agora") |
+
+Listas criadas no quadro, na ordem do fluxo:
+
+1. Atendimentos em análise
+2. Atendimentos pendentes de análise da gestão
+3. Aguardando abertura de atendimento externo
+4. Encaminhados para Qualidade
+5. Encaminhados para Desenvolvimento
+6. Atendimentos concluídos
+
+Se o Trello estiver fora do ar ou mal configurado, o ticket é salvo do mesmo jeito: o erro aparece no
+ticket e o botão **Enviar ao Trello** recria o card com todo o histórico.
+
+---
+
+## Onde hospedar (gratuito)
+
+| Peça | Serviço recomendado | Plano grátis |
+|---|---|---|
+| Banco de dados | **[Supabase](https://supabase.com)** (PostgreSQL) | 500 MB, sem prazo; pausa após 7 dias **sem nenhum acesso** |
+| Aplicação | **[Render](https://render.com)** (Web Service) | Grátis; "dorme" após 15 min sem uso e leva ~30 s para acordar |
+
+Alternativas de banco: [Neon](https://neon.tech) (PostgreSQL, 0,5 GB grátis). Alternativas de app:
+[Railway](https://railway.app) (créditos de teste) ou [Koyeb](https://koyeb.com).
+
+> Os anexos ficam guardados no banco **e** no Trello. Com 500 MB dá para milhares de prints comuns.
+
+### Passo 1 — Banco no Supabase
+
+1. Crie uma conta em supabase.com → **New project** (região *South America (São Paulo)*). Anote a senha do banco.
+2. No projeto, clique em **Connect** → aba **Connection string** → escolha **Session pooler**.
+3. Copie a URL (`postgresql://postgres.xxxx:[SUA-SENHA]@aws-0-sa-east-1.pooler.supabase.com:5432/postgres`)
+   e troque `[SUA-SENHA]` pela senha do passo 1.
+
+As tabelas são criadas sozinhas na primeira vez que a aplicação sobe.
+
+### Passo 2 — Aplicação no Render
+
+1. Suba esta pasta para um repositório no GitHub (pode ser privado).
+2. No Render: **New → Blueprint** → selecione o repositório (o arquivo `render.yaml` já configura tudo).
+3. Preencha as variáveis pedidas:
+   - `DATABASE_URL` = URL do Supabase (passo 1)
+   - `APP_URL` = endereço que o Render der ao serviço (ex.: `https://central-atendimentos.onrender.com`)
+4. Ao terminar o deploy, abra o endereço: a primeira tela pede para **criar o administrador**.
+
+### Passo 3 — Conectar o Trello e criar o quadro
+
+Na plataforma, como administrador, vá em **Configurações / Trello**:
+
+1. Abra [trello.com/power-ups/admin](https://trello.com/power-ups/admin) → **Novo** → crie a integração
+   (nome: "Central de Atendimentos", escolha seu Workspace).
+2. Em **Chave da API**, copie a **API Key**, cole na plataforma e salve.
+3. Clique no link **Gerar token** que aparece, autorize, copie o token, cole e clique em **Salvar e testar**.
+4. Clique em **Criar quadro com as listas**. Pronto: o quadro "Suporte Técnico — Atendimentos" é criado
+   com as 6 listas e as etiquetas. (Se preferir usar um quadro já existente, cole o link dele no campo ao lado:
+   as listas que faltarem são criadas.)
+
+### Passo 4 — Equipe
+
+Em **Equipe**, cadastre cada pessoa com o **usuário do Trello** (o nome após o `@` no perfil do Trello).
+É ele que permite adicionar a pessoa como membro dos cards que ela acompanha.
+
+> Plano grátis do Trello: até **10 colaboradores por Workspace** e 10 MB por anexo.
+
+---
+
+## Rodar no seu computador (teste)
+
+Requer [Node.js 22.13+](https://nodejs.org).
+
+```bash
+npm install
+npm start
+```
+
+Abra http://localhost:3000. Sem `DATABASE_URL`, os dados ficam em `data/suporte.db` (SQLite).
+Para usar o Supabase localmente, copie `.env.example` para `.env` e preencha.
+
+## Estrutura
+
+```
+server.js          rotas da API e servidor web
+src/db.js          PostgreSQL (produção) ou SQLite (local), criação das tabelas
+src/tickets.js     regras dos tickets, numeração e espelhamento no Trello
+src/trello.js      cliente da API do Trello (quadro, listas, cards, membros, anexos)
+src/auth.js        senhas (scrypt) e sessão por cookie assinado
+src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
+public/            interface (HTML/CSS/JS, sem framework)
+```
+
+Para mudar nomes de listas, categorias ou canais, edite `src/constants.js`.
