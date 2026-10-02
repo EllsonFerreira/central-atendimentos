@@ -1,0 +1,380 @@
+// Regras de negócio dos tickets + espelhamento no Trello.
+const db = require('./db');
+const trello = require('./trello');
+const { STATUSES, statusByKey, priorityByKey } = require('./constants');
+
+const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
+const now = () => new Date().toISOString();
+const fmtDate = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' });
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+// Número AAAAMMDD + NNNN sequencial do dia (fuso America/Sao_Paulo). Atômico via UPSERT.
+async function nextTicketNumber() {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date())
+    .replace(/-/g, '');
+  const row = await db.one(
+    `INSERT INTO ticket_counters (day, seq) VALUES (?, 1)
+     ON CONFLICT (day) DO UPDATE SET seq = ticket_counters.seq + 1
+     RETURNING seq`,
+    [day]
+  );
+  return day + String(row.seq).padStart(4, '0');
+}
+
+async function getTicket(number) {
+  const t = await db.one(
+    `SELECT t.*, c.nome_fantasia, c.razao_social, c.cnpj, c.contato AS client_contato, c.telefone AS client_telefone,
+            c.email AS client_email, a.name AS assignee_name, a.trello_username AS assignee_trello, u.name AS created_by_name
+       FROM tickets t
+       JOIN clients c ON c.id = t.client_id
+       LEFT JOIN users a ON a.id = t.assignee_id
+       LEFT JOIN users u ON u.id = t.created_by
+      WHERE t.number = ?`,
+    [number]
+  );
+  if (!t) return null;
+  t.followers = await db.all(
+    `SELECT u.id, u.name, u.trello_username FROM ticket_followers f JOIN users u ON u.id = f.user_id
+      WHERE f.ticket_id = ? ORDER BY u.name`,
+    [t.id]
+  );
+  t.actions = await db.all(
+    `SELECT a.id, a.type, a.internal, a.body, a.created_at, a.user_id, u.name AS user_name
+       FROM ticket_actions a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.ticket_id = ? ORDER BY a.id`,
+    [t.id]
+  );
+  t.attachments = await db.all(
+    'SELECT id, action_id, filename, mime, size, trello_attachment_id, created_at FROM attachments WHERE ticket_id = ? ORDER BY id',
+    [t.id]
+  );
+  return t;
+}
+
+const cardName = (t) => `[${t.number}] ${t.nome_fantasia} — ${t.title}`;
+const assigneeOf = (t) => (t.assignee_id ? { id: t.assignee_id, name: t.assignee_name } : null);
+
+function cardDesc(t) {
+  const lines = [
+    `**Ticket:** ${t.number}`,
+    `**Cliente (nome fantasia):** ${t.nome_fantasia}`,
+    t.razao_social || t.cnpj ? `**Razão social / CNPJ:** ${t.razao_social || '-'} / ${t.cnpj || '-'}` : null,
+    `**Solicitante:** ${t.requester_name || '-'}${t.requester_contact ? ` (${t.requester_contact})` : ''}`,
+    `**Canal:** ${t.channel || '-'}  |  **Categoria:** ${t.category || '-'}  |  **Prioridade:** ${priorityByKey(t.priority)?.label || t.priority}`,
+    `**Responsável:** ${t.assignee_name || 'Não atribuído'}`,
+    `**Aberto em:** ${fmtDate(t.created_at)} por ${t.created_by_name || '-'}`,
+    process.env.APP_URL ? `**Ver na plataforma:** ${process.env.APP_URL.replace(/\/$/, '')}/#/tickets/${t.number}` : null,
+    '',
+    '---',
+    '',
+    '**📝 DESCRIÇÃO DO PROBLEMA:**',
+    '',
+    t.description,
+  ];
+  return lines.filter((l) => l !== null).join('\n').slice(0, 16000);
+}
+
+// Executa uma operação no Trello sem derrubar a operação principal; guarda o erro no ticket.
+async function trelloSafe(ticketId, fn) {
+  if (!(await trello.isReady())) return;
+  try {
+    await fn();
+  } catch (err) {
+    console.error(`[trello] ticket ${ticketId}:`, err.message);
+    await db.all('UPDATE tickets SET trello_error = ? WHERE id = ?', [err.message.slice(0, 500), ticketId]);
+  }
+}
+
+async function saveAttachments(ticketId, actionId, files) {
+  const saved = [];
+  for (const f of files || []) {
+    const row = await db.one(
+      `INSERT INTO attachments (ticket_id, action_id, filename, mime, size, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [ticketId, actionId, f.originalname, f.mimetype || 'application/octet-stream', f.size, f.buffer, now()]
+    );
+    saved.push({ id: row.id, filename: f.originalname, mime: f.mimetype, data: f.buffer });
+  }
+  return saved;
+}
+
+async function pushAttachments(cardId, attachments) {
+  for (const a of attachments) {
+    const res = await trello.uploadAttachment(cardId, a);
+    await db.all('UPDATE attachments SET trello_attachment_id = ? WHERE id = ?', [res.id, a.id]);
+  }
+}
+
+async function addSystemAction(ticketId, userId, body) {
+  await db.all('INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, ?, 1, ?, ?)', [
+    ticketId,
+    userId,
+    'sistema',
+    body,
+    now(),
+  ]);
+}
+
+// Cria o card no Trello para um ticket que ainda não tem (abertura ou reenvio).
+async function createTrelloCard(number) {
+  const t = await getTicket(number);
+  if (!t || t.trello_card_id) return;
+  await trelloSafe(t.id, async () => {
+    const card = await trello.createCard({
+      status: t.status,
+      priority: t.priority,
+      assignee: assigneeOf(t),
+      name: cardName(t),
+      desc: cardDesc(t),
+    });
+    await db.all('UPDATE tickets SET trello_card_id = ?, trello_card_url = ?, trello_error = NULL WHERE id = ?', [
+      card.id,
+      card.shortUrl || card.url,
+      t.id,
+    ]);
+    // Anexos que ainda não subiram (abertura e ações anteriores, num reenvio).
+    const pending = await db.all(
+      'SELECT id, filename, mime, data FROM attachments WHERE ticket_id = ? AND trello_attachment_id IS NULL ORDER BY id',
+      [t.id]
+    );
+    await pushAttachments(card.id, pending.map((a) => ({ ...a, data: Buffer.from(a.data) })));
+    // Ações após a abertura viram comentários (relevante no reenvio).
+    for (const a of t.actions.filter((x) => x.type !== 'abertura')) {
+      await trello.addComment(card.id, commentText(a.user_name, a.type, a.internal, a.body, a.created_at));
+    }
+    const usernames = new Set([t.assignee_trello, ...t.followers.map((f) => f.trello_username)].filter(Boolean));
+    for (const u of usernames) await trello.addMemberToCard(card.id, u);
+  });
+}
+
+function commentText(userName, type, internal, body, createdAt) {
+  const kind = type === 'sistema' ? '⚙️ Sistema' : internal ? '🔒 Nota interna' : '💬 Registro de atendimento';
+  return `${kind} — ${userName || 'Sistema'} em ${fmtDate(createdAt)}\n\n${body}`;
+}
+
+async function createTicket(fields, files, user) {
+  const title = String(fields.title || '').trim();
+  const description = String(fields.description || '').trim();
+  const clientId = Number(fields.client_id);
+  if (!title) throw fail(400, 'Informe o título do problema.');
+  if (!description) throw fail(400, 'Informe a descrição do problema.');
+  const client = clientId && (await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]));
+  if (!client) throw fail(400, 'Selecione um cliente válido.');
+  const status = statusByKey(fields.status) ? fields.status : 'em_analise';
+  const priority = priorityByKey(fields.priority) ? fields.priority : 'media';
+  // Responsável e acompanhamento: o próprio usuário logado; só administradores escolhem outros.
+  const isAdmin = user.role === 'admin';
+  const assigneeId = isAdmin ? Number(fields.assignee_id) || null : user.id;
+  // Solicitante/contato vêm do cadastro do cliente quando não informados.
+  const requesterName = String(fields.requester_name || '').trim() || client.contato || null;
+  const requesterContact = String(fields.requester_contact || '').trim() || client.telefone || client.email || null;
+
+  const number = await nextTicketNumber();
+  const ts = now();
+  const ticket = await db.one(
+    `INSERT INTO tickets (number, client_id, title, description, category, priority, status, channel, requester_name,
+                          requester_contact, assignee_id, created_by, created_at, updated_at, closed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    [
+      number,
+      clientId,
+      title,
+      description,
+      fields.category || null,
+      priority,
+      status,
+      fields.channel || null,
+      requesterName,
+      requesterContact,
+      assigneeId,
+      user.id,
+      ts,
+      ts,
+      status === 'concluido' ? ts : null,
+    ]
+  );
+  const action = await db.one(
+    `INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'abertura', 0, ?, ?) RETURNING id`,
+    [ticket.id, user.id, description, ts]
+  );
+  await saveAttachments(ticket.id, action.id, files);
+
+  const followerIds = new Set(isAdmin ? [].concat(fields.followers || []).map(Number).filter(Boolean) : [user.id]);
+  if (assigneeId) followerIds.add(assigneeId);
+  for (const uid of followerIds) {
+    await db.all('INSERT INTO ticket_followers (ticket_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [ticket.id, uid]);
+  }
+
+  await createTrelloCard(number);
+  return number;
+}
+
+async function changeStatus(t, newStatus, user) {
+  if (!statusByKey(newStatus) || newStatus === t.status) return false;
+  const ts = now();
+  await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [
+    newStatus,
+    ts,
+    newStatus === 'concluido' ? ts : null,
+    t.id,
+  ]);
+  await addSystemAction(t.id, user ? user.id : null, `Status alterado: ${statusByKey(t.status).label} → ${statusByKey(newStatus).label}`);
+  return true;
+}
+
+async function addAction(number, { body, internal, status }, files, user) {
+  const t = await getTicket(number);
+  if (!t) throw fail(404, 'Ticket não encontrado.');
+  const text = String(body || '').trim();
+  if (!text && !(files || []).length && !status) throw fail(400, 'Escreva o registro ou anexe um arquivo.');
+
+  let saved = [];
+  let ts = now();
+  if (text || (files || []).length) {
+    const action = await db.one(
+      `INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'nota', ?, ?, ?) RETURNING id`,
+      [t.id, user.id, internal ? 1 : 0, text || '(anexo)', ts]
+    );
+    saved = await saveAttachments(t.id, action.id, files);
+    await db.all('UPDATE tickets SET updated_at = ? WHERE id = ?', [ts, t.id]);
+  }
+  const moved = status ? await changeStatus(t, status, user) : false;
+
+  if (t.trello_card_id) {
+    await trelloSafe(t.id, async () => {
+      if (text || saved.length) {
+        const names = saved.length ? `\n\n📎 Anexos: ${saved.map((a) => a.filename).join(', ')}` : '';
+        await trello.addComment(t.trello_card_id, commentText(user.name, 'nota', internal, text || '(anexo)', ts) + names);
+        await pushAttachments(t.trello_card_id, saved);
+      }
+      if (moved) await trello.updateCard(t.trello_card_id, { status });
+    });
+  }
+}
+
+async function updateTicket(number, fields, user) {
+  const t = await getTicket(number);
+  if (!t) throw fail(404, 'Ticket não encontrado.');
+  const changes = [];
+  const sets = [];
+  const params = [];
+  const set = (col, val, msg) => {
+    sets.push(`${col} = ?`);
+    params.push(val);
+    changes.push(msg);
+  };
+
+  if (fields.title !== undefined && fields.title.trim() && fields.title.trim() !== t.title) set('title', fields.title.trim(), `Título alterado para "${fields.title.trim()}"`);
+  let descChanged = false;
+  if (fields.description !== undefined) {
+    const desc = String(fields.description).trim();
+    if (!desc) throw fail(400, 'A descrição do problema não pode ficar vazia.');
+    if (desc !== t.description) {
+      // Guarda a versão anterior no histórico (auditoria).
+      const old = t.description.length > 300 ? t.description.slice(0, 300) + '…' : t.description;
+      set('description', desc, `Descrição do problema editada. Versão anterior: "${old}"`);
+      descChanged = true;
+    }
+  }
+  if (fields.priority && fields.priority !== t.priority && priorityByKey(fields.priority))
+    set('priority', fields.priority, `Prioridade: ${priorityByKey(t.priority).label} → ${priorityByKey(fields.priority).label}`);
+  if (fields.category !== undefined && (fields.category || null) !== t.category) set('category', fields.category || null, `Categoria: ${fields.category || '-'}`);
+  let newAssignee = null;
+  if (fields.assignee_id !== undefined && (Number(fields.assignee_id) || null) !== t.assignee_id) {
+    if (user.role !== 'admin') throw fail(403, 'Apenas administradores podem trocar o responsável.');
+    newAssignee = Number(fields.assignee_id) ? await db.one('SELECT id, name, trello_username FROM users WHERE id = ?', [Number(fields.assignee_id)]) : null;
+    set('assignee_id', newAssignee ? newAssignee.id : null, `Responsável: ${newAssignee ? newAssignee.name : 'ninguém'}`);
+    if (newAssignee) await db.all('INSERT INTO ticket_followers (ticket_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [t.id, newAssignee.id]);
+  }
+
+  if (sets.length) {
+    await db.all(`UPDATE tickets SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, [...params, now(), t.id]);
+    // A abertura na linha do tempo mostra a descrição atual.
+    if (descChanged) await db.all("UPDATE ticket_actions SET body = ? WHERE ticket_id = ? AND type = 'abertura'", [String(fields.description).trim(), t.id]);
+    for (const msg of changes) await addSystemAction(t.id, user.id, msg);
+  }
+  const moved = fields.status ? await changeStatus(t, fields.status, user) : false;
+
+  if (t.trello_card_id && (sets.length || moved)) {
+    const fresh = await getTicket(number);
+    await trelloSafe(t.id, async () => {
+      await trello.updateCard(t.trello_card_id, {
+        name: cardName(fresh),
+        desc: cardDesc(fresh),
+        labels: { priority: fresh.priority, assignee: assigneeOf(fresh) },
+        status: moved ? fresh.status : undefined,
+      });
+      if (newAssignee && newAssignee.trello_username) await trello.addMemberToCard(t.trello_card_id, newAssignee.trello_username);
+      if (descChanged) await trello.addComment(t.trello_card_id, commentText(user.name, 'sistema', true, 'Descrição do problema editada (ver descrição do card).', now()));
+    });
+  }
+}
+
+async function addFollower(number, userId) {
+  const t = await getTicket(number);
+  if (!t) throw fail(404, 'Ticket não encontrado.');
+  const u = await db.one('SELECT id, name, trello_username FROM users WHERE id = ?', [Number(userId)]);
+  if (!u) throw fail(400, 'Usuário inválido.');
+  await db.all('INSERT INTO ticket_followers (ticket_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [t.id, u.id]);
+  if (t.trello_card_id && u.trello_username) await trelloSafe(t.id, () => trello.addMemberToCard(t.trello_card_id, u.trello_username));
+}
+
+async function removeFollower(number, userId) {
+  const t = await getTicket(number);
+  if (!t) throw fail(404, 'Ticket não encontrado.');
+  const u = await db.one('SELECT id, trello_username FROM users WHERE id = ?', [Number(userId)]);
+  await db.all('DELETE FROM ticket_followers WHERE ticket_id = ? AND user_id = ?', [t.id, Number(userId)]);
+  if (t.trello_card_id && u && u.trello_username) await trelloSafe(t.id, () => trello.removeMemberFromCard(t.trello_card_id, u.trello_username));
+}
+
+// Traz para a plataforma os cards que foram arrastados de lista no Trello.
+async function syncFromTrello() {
+  if (!(await trello.isReady())) return { updated: 0 };
+  const statuses = await trello.cardStatuses();
+  const tickets = await db.all('SELECT id, status, trello_card_id FROM tickets WHERE trello_card_id IS NOT NULL');
+  let updated = 0;
+  for (const t of tickets) {
+    const s = statuses[t.trello_card_id];
+    if (s && s !== t.status) {
+      const ts = now();
+      await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [s, ts, s === 'concluido' ? ts : null, t.id]);
+      await addSystemAction(t.id, null, `Card movido no Trello: ${statusByKey(t.status).label} → ${statusByKey(s).label}`);
+      updated++;
+    }
+  }
+  await db.setSetting('trello_last_sync', now());
+  return { updated };
+}
+
+// Reaplica etiquetas (prioridade + técnico) e membro responsável em todos os cards existentes.
+async function relabelAllCards() {
+  if (!(await trello.isReady())) throw Object.assign(new Error('Trello não configurado.'), { status: 400 });
+  const rows = await db.all(
+    `SELECT t.id, t.priority, t.trello_card_id, t.assignee_id, a.name AS assignee_name, a.trello_username AS assignee_trello
+       FROM tickets t LEFT JOIN users a ON a.id = t.assignee_id WHERE t.trello_card_id IS NOT NULL`
+  );
+  let updated = 0;
+  for (const t of rows) {
+    await trelloSafe(t.id, async () => {
+      await trello.updateCard(t.trello_card_id, { labels: { priority: t.priority, assignee: assigneeOf(t) } });
+      if (t.assignee_trello) await trello.addMemberToCard(t.trello_card_id, t.assignee_trello);
+      updated++;
+    });
+  }
+  return { updated, total: rows.length };
+}
+
+module.exports = {
+  STATUSES,
+  relabelAllCards,
+  getTicket,
+  createTicket,
+  addAction,
+  updateTicket,
+  addFollower,
+  removeFollower,
+  createTrelloCard,
+  syncFromTrello,
+  nextTicketNumber,
+};
