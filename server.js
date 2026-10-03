@@ -9,11 +9,12 @@ const db = require('./src/db');
 const auth = require('./src/auth');
 const trello = require('./src/trello');
 const tickets = require('./src/tickets');
+const clients = require('./src/clients');
 const { STATUSES, PRIORITIES, CATEGORIES, CHANNELS } = require('./src/constants');
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 10 } });
 // Multer entrega nomes de arquivo em latin1; corrige acentuação.
@@ -77,6 +78,18 @@ app.post('/api/logout', (req, res) => {
   auth.clearSession(res);
   res.json({ ok: true });
 });
+
+// ---------- API de integração (sistema interno → plataforma) ----------
+// POST /api/integracao/clientes  Authorization: Bearer <token>
+// Corpo: [{ nome_fantasia, razao_social, cnpj, contato, telefone, email, observacoes }, ...]
+//        ou { clientes: [...], atualizar: true }
+app.post('/api/integracao/clientes', wrap(async (req, res) => {
+  if (!(await clients.checkApiToken(req.headers.authorization))) throw fail(401, 'Token de integração inválido.');
+  const list = Array.isArray(req.body) ? req.body : req.body && req.body.clientes;
+  if (!Array.isArray(list) || !list.length) throw fail(400, 'Envie uma lista de clientes (array JSON).');
+  if (list.length > 20000) throw fail(400, 'Máximo de 20.000 clientes por envio.');
+  res.json(await clients.importClients(list, { update: !(req.body && req.body.atualizar === false) }));
+}));
 
 app.use('/api', wrap(requireAuth));
 
@@ -143,23 +156,41 @@ app.get('/api/clients', wrap(async (req, res) => {
   ));
 }));
 
-const CLIENT_FIELDS = ['nome_fantasia', 'razao_social', 'cnpj', 'contato', 'telefone', 'email', 'observacoes'];
+const { CLIENT_FIELDS } = clients;
 app.post('/api/clients', wrap(async (req, res) => {
   if (!String(req.body.nome_fantasia || '').trim()) throw fail(400, 'Informe o nome fantasia.');
+  const c = clients.clean(req.body);
   const row = await db.one(
     `INSERT INTO clients (${CLIENT_FIELDS.join(', ')}, created_at) VALUES (${CLIENT_FIELDS.map(() => '?').join(', ')}, ?) RETURNING id`,
-    [...CLIENT_FIELDS.map((f) => (req.body[f] ? String(req.body[f]).trim() : null)), now()]
+    [...CLIENT_FIELDS.map((f) => c[f]), now()]
   );
   res.json({ id: row.id });
 }));
 
 app.put('/api/clients/:id', wrap(async (req, res) => {
   if (!String(req.body.nome_fantasia || '').trim()) throw fail(400, 'Informe o nome fantasia.');
+  const c = clients.clean(req.body);
   await db.all(`UPDATE clients SET ${CLIENT_FIELDS.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, [
-    ...CLIENT_FIELDS.map((f) => (req.body[f] ? String(req.body[f]).trim() : null)),
+    ...CLIENT_FIELDS.map((f) => c[f]),
     Number(req.params.id),
   ]);
   res.json({ ok: true });
+}));
+
+// Importação por planilha: o navegador lê o arquivo e envia as linhas já mapeadas.
+app.post('/api/clients/import', requireAdmin, wrap(async (req, res) => {
+  const list = req.body && req.body.clientes;
+  if (!Array.isArray(list) || !list.length) throw fail(400, 'Nenhum cliente para importar.');
+  if (list.length > 20000) throw fail(400, 'Máximo de 20.000 clientes por importação.');
+  res.json(await clients.importClients(list, { update: req.body.atualizar !== false }));
+}));
+
+app.get('/api/settings/integration', requireAdmin, wrap(async (req, res) => {
+  res.json({ hasToken: !!(await db.getSetting('api_token_hash')), createdAt: await db.getSetting('api_token_created') });
+}));
+
+app.post('/api/settings/integration/token', requireAdmin, wrap(async (req, res) => {
+  res.json({ token: await clients.generateApiToken() });
 }));
 
 // ---------- tickets ----------
@@ -258,13 +289,18 @@ app.post('/api/tickets/:number/trello', wrap(async (req, res) => {
 }));
 
 app.get('/api/attachments/:id', wrap(async (req, res) => {
-  const a = await db.one('SELECT filename, mime, data FROM attachments WHERE id = ?', [Number(req.params.id)]);
-  if (!a) throw fail(404, 'Anexo não encontrado.');
+  let a;
+  try {
+    a = await tickets.attachmentContent(req.params.id);
+  } catch (err) {
+    throw err.status ? err : fail(502, 'Não foi possível buscar o anexo no Trello: ' + err.message);
+  }
   const inlineSafe = /^image\/(png|jpe?g|gif|webp|bmp)$/i.test(a.mime) || a.mime === 'application/pdf';
   res.setHeader('Content-Type', inlineSafe ? a.mime : 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=86400'); // o navegador guarda e evita rebaixar do Trello
   res.setHeader('Content-Disposition', `${inlineSafe ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`);
-  res.send(Buffer.from(a.data));
+  res.send(a.data);
 }));
 
 app.get('/api/export.csv', wrap(async (req, res) => {
@@ -357,6 +393,11 @@ db.init().then(() => {
       console.warn('[db] ATENÇÃO: sem DATABASE_URL em produção os dados ficam no disco local e podem ser perdidos.');
     }
   });
+  // Anexos que já estão no Trello não ocupam mais espaço no banco.
+  tickets
+    .purgeUploadedAttachments()
+    .then((n) => n && console.log(`[anexos] ${n} anexo(s) já no Trello removidos do banco.`))
+    .catch((e) => console.error('[anexos]', e.message));
   const minutes = Number(process.env.TRELLO_SYNC_MINUTES || 2);
   if (minutes > 0) {
     setInterval(() => tickets.syncFromTrello().catch((e) => console.error('[trello sync]', e.message)), minutes * 60000);
