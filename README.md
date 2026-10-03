@@ -13,6 +13,21 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 - **Linha do tempo** com registros de atendimento, notas internas e histórico automático de alterações.
 - **Painel**, filtros por status/prioridade/responsável, busca e **exportação CSV** (abre no Excel).
 - **Cadastro de clientes** e **equipe** (perfis Administrador e Agente).
+- **Importação de clientes** por planilha (Excel/CSV, colunas reconhecidas automaticamente) ou pela
+  **API de integração** (`POST /api/integracao/clientes` com token gerado em Configurações). Casa por CNPJ
+  (ou nome fantasia) — reimportar não duplica.
+
+### Onde ficam os anexos
+
+Os anexos ficam **somente no Trello** (no card do ticket). O banco guarda apenas nome, tipo e tamanho, e a
+plataforma busca o arquivo no Trello quando alguém abre. Se o Trello estiver indisponível no momento do envio,
+o arquivo fica temporariamente no banco e é reenviado automaticamente na próxima sincronização (~2 min).
+
+### Usuário do Trello é opcional
+
+O técnico usa a plataforma sem conta no Trello; o card recebe a etiqueta **Técnico: nome**. Quem tiver o usuário
+do Trello preenchido **e já fizer parte do quadro** entra como membro dos cards que acompanha. Ninguém é convidado
+para o quadro automaticamente (o plano grátis do Trello aceita até 10 colaboradores por Workspace).
 
 ### Integração com o Trello
 
@@ -25,7 +40,7 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 | Mudança de status | Card movido para a lista correspondente |
 | Prioridade | Etiqueta colorida (Baixa, Média, Alta, Urgente) |
 | Técnico responsável | Etiqueta **`Técnico: <nome>`** (uma cor por técnico) — use o filtro do Trello para ver só os cards dele |
-| Responsável e acompanhamento | Membros do card (e do quadro, se ainda não forem) |
+| Responsável e acompanhamento | Membros do card (apenas quem já faz parte do quadro) |
 | **Card arrastado de lista no Trello** | Status do ticket atualizado aqui (a cada ~2 min ou em "Sincronizar agora") |
 
 Listas criadas no quadro, na ordem do fluxo:
@@ -52,7 +67,8 @@ ticket e o botão **Enviar ao Trello** recria o card com todo o histórico.
 Alternativas de banco: [Neon](https://neon.tech) (PostgreSQL, 0,5 GB grátis). Alternativas de app:
 [Railway](https://railway.app) (créditos de teste) ou [Koyeb](https://koyeb.com).
 
-> Os anexos ficam guardados no banco **e** no Trello. Com 500 MB dá para milhares de prints comuns.
+> Os anexos ficam só no Trello; o banco guarda apenas texto (~30–40 MB/mês com ~250 tickets/dia).
+> No plano grátis (500 MB, sem backup) isso dura cerca de 1 ano; o Supabase Pro (8 GB, backup diário) é o recomendado para uso contínuo.
 
 ### Passo 1 — Banco no Supabase
 
@@ -112,6 +128,7 @@ server.js          rotas da API e servidor web
 src/db.js          PostgreSQL (produção) ou SQLite (local), criação das tabelas
 src/tickets.js     regras dos tickets, numeração e espelhamento no Trello
 src/trello.js      cliente da API do Trello (quadro, listas, cards, membros, anexos)
+src/clients.js     importação de clientes (planilha/API) e token de integração
 src/auth.js        senhas (scrypt) e sessão por cookie assinado
 src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
 public/            interface (HTML/CSS/JS, sem framework)
