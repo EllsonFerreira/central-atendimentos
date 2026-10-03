@@ -135,16 +135,30 @@ async function memberId(username) {
   return m.id;
 }
 
-// Garante que a pessoa está no quadro e a adiciona ao card (acompanhamento).
+// Adiciona a pessoa ao card (acompanhamento) somente se ela já for membro do quadro.
+// Ninguém é convidado automaticamente: o plano grátis do Trello aceita só 10 colaboradores.
 async function addMemberToCard(cardId, username) {
-  const id = await memberId(username);
-  const board = await boardId();
-  const members = await api('GET', `/boards/${board}/members?fields=id`);
-  if (!members.some((m) => m.id === id)) {
-    await api('PUT', `/boards/${board}/members/${id}`, { type: 'normal' });
+  let id;
+  try {
+    id = await memberId(username);
+  } catch {
+    console.warn(`[trello] usuário "${username}" não encontrado; ignorado.`);
+    return false;
   }
+  const members = await api('GET', `/boards/${await boardId()}/members?fields=id`);
+  if (!members.some((m) => m.id === id)) return false;
   const card = await api('GET', `/cards/${cardId}?fields=idMembers`);
   if (!card.idMembers.includes(id)) await api('POST', `/cards/${cardId}/idMembers`, { value: id });
+  return true;
+}
+
+// Baixa o conteúdo de um anexo do card (a URL de download exige autenticação).
+async function downloadAttachment(cardId, attachmentId) {
+  const att = await api('GET', `/cards/${cardId}/attachments/${attachmentId}?fields=url`);
+  const { key, token } = await credentials();
+  const res = await fetch(att.url, { headers: { Authorization: `OAuth oauth_consumer_key="${key}", oauth_token="${token}"` } });
+  if (!res.ok) throw new Error(`Trello download → ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
 }
 
 async function removeMemberFromCard(cardId, username) {
@@ -178,6 +192,7 @@ module.exports = {
   updateCard,
   addComment,
   uploadAttachment,
+  downloadAttachment,
   addMemberToCard,
   removeMemberFromCard,
   cardStatuses,

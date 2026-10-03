@@ -99,11 +99,35 @@ async function saveAttachments(ticketId, actionId, files) {
   return saved;
 }
 
+// Anexos ficam só no Trello: depois do upload, o conteúdo sai do banco (fica nome, tipo e tamanho).
+// Se o Trello falhar, o arquivo continua no banco até o próximo envio ("Enviar ao Trello").
+const EMPTY = Buffer.alloc(0);
 async function pushAttachments(cardId, attachments) {
   for (const a of attachments) {
     const res = await trello.uploadAttachment(cardId, a);
-    await db.all('UPDATE attachments SET trello_attachment_id = ? WHERE id = ?', [res.id, a.id]);
+    await db.all('UPDATE attachments SET trello_attachment_id = ?, data = ? WHERE id = ?', [res.id, EMPTY, a.id]);
   }
+}
+
+// Libera do banco o conteúdo de anexos que já estão no Trello (registros antigos).
+async function purgeUploadedAttachments() {
+  const rows = await db.all('SELECT id FROM attachments WHERE trello_attachment_id IS NOT NULL AND length(data) > 0');
+  for (const r of rows) await db.all('UPDATE attachments SET data = ? WHERE id = ?', [EMPTY, r.id]);
+  return rows.length;
+}
+
+// Conteúdo de um anexo: do banco (ainda não enviado) ou baixado do card no Trello.
+async function attachmentContent(id) {
+  const a = await db.one(
+    `SELECT a.filename, a.mime, a.data, a.trello_attachment_id, t.trello_card_id
+       FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?`,
+    [Number(id)]
+  );
+  if (!a) throw fail(404, 'Anexo não encontrado.');
+  const local = a.data ? Buffer.from(a.data) : EMPTY;
+  if (local.length || !a.trello_attachment_id) return { filename: a.filename, mime: a.mime, data: local };
+  const data = await trello.downloadAttachment(a.trello_card_id, a.trello_attachment_id);
+  return { filename: a.filename, mime: a.mime, data };
 }
 
 async function addSystemAction(ticketId, userId, body) {
@@ -344,6 +368,7 @@ async function syncFromTrello() {
     }
   }
   await db.setSetting('trello_last_sync', now());
+  await retryPendingAttachments();
   return { updated };
 }
 
@@ -365,9 +390,31 @@ async function relabelAllCards() {
   return { updated, total: rows.length };
 }
 
+// Reenvia ao Trello anexos que ficaram no banco por falha temporária (card já existe).
+async function retryPendingAttachments() {
+  if (!(await trello.isReady())) return 0;
+  const rows = await db.all(
+    `SELECT a.id, a.ticket_id, a.filename, a.mime, a.data, t.trello_card_id
+       FROM attachments a JOIN tickets t ON t.id = a.ticket_id
+      WHERE a.trello_attachment_id IS NULL AND t.trello_card_id IS NOT NULL ORDER BY a.id LIMIT 50`
+  );
+  let sent = 0;
+  for (const a of rows) {
+    await trelloSafe(a.ticket_id, async () => {
+      await pushAttachments(a.trello_card_id, [{ ...a, data: Buffer.from(a.data) }]);
+      await db.all('UPDATE tickets SET trello_error = NULL WHERE id = ?', [a.ticket_id]);
+      sent++;
+    });
+  }
+  return sent;
+}
+
 module.exports = {
   STATUSES,
   relabelAllCards,
+  attachmentContent,
+  purgeUploadedAttachments,
+  retryPendingAttachments,
   getTicket,
   createTicket,
   addAction,
