@@ -165,6 +165,8 @@ label { display: block; font-size: 12px; font-weight: 600; color: #475569; margi
 /* ---------- config ---------- */
 .steps { display: grid; gap: 16px; max-width: 860px; }
 .steps ol { margin: 6px 0 12px; padding-left: 20px; line-height: 1.7; }
+.code { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radius: 6px; font-size: 12px; overflow-x: auto; font-family: Consolas, 'Cascadia Mono', monospace; }
+code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 .lists-ok { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px; font-size: 13px; margin-top: 10px; }
 
 /* ---------- dialog / toast ---------- */

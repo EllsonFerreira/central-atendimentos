@@ -255,6 +255,7 @@ async function route() {
     else if ((m = path.match(/^\/tickets\/(\d+)$/))) await pageTicket(main, m[1]);
     else if (path === '/tickets') await pageTickets(main, params);
     else if (path === '/clientes') await pageClients(main);
+    else if (path === '/clientes/importar') await pageImportClients(main);
     else if (path === '/usuarios') await pageUsers(main);
     else if (path === '/config') await pageConfig(main);
     else if (path === '/perfil') await pageProfile(main);
@@ -461,7 +462,7 @@ function clientAutocomplete(root, onChange) {
 async function pageNewTicket(main) {
   setNav('novo');
   const admin = S.me.role === 'admin';
-  const trelloTag = (u) => (u.trello_username ? `<span class="muted small">@${esc(u.trello_username)}</span>` : '<span class="muted small">(sem Trello)</span>');
+  const trelloTag = (u) => (u.trello_username ? `<span class="muted small">@${esc(u.trello_username)}</span>` : '');
   main.innerHTML = `
     <div class="head"><h1>Novo ticket</h1><span class="muted small">O número (AAAAMMDD + sequencial) é gerado ao salvar.</span></div>
     <form id="newForm" class="new-grid">
@@ -485,7 +486,7 @@ async function pageNewTicket(main) {
         ${
           admin
             ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(S.me.id, 'Sem responsável')}</select></div>
-        <div class="field"><label>Acompanhamento (vira membro do card no Trello)</label>
+        <div class="field"><label>Acompanhamento</label>
           <div class="followers-box">${S.users
             .filter((u) => u.active)
             .map((u) => `<label class="check"><input type="checkbox" name="followers" value="${u.id}" ${u.id === S.me.id ? 'checked' : ''}> ${esc(u.name)} ${trelloTag(u)}</label>`)
@@ -615,7 +616,7 @@ async function pageTicket(main, number) {
           <h3>Acompanhamento</h3>
           ${t.followers.length ? t.followers.map((f) => `<div class="follower"><span>${esc(f.name)} ${f.trello_username ? `<span class="muted small">@${esc(f.trello_username)}</span>` : ''}</span>${admin ? `<button data-unfollow="${f.id}" title="Remover">×</button>` : ''}</div>`).join('') : '<div class="muted small">Ninguém acompanhando.</div>'}
           ${admin && notFollowing.length ? `<div style="display:flex;gap:6px;margin-top:10px"><select id="addFollower">${opts(notFollowing.map((u) => [u.id, u.name]), '', 'Adicionar pessoa…')}</select><button class="btn ghost sm" id="addFollowerBtn">Adicionar</button></div>` : ''}
-          <div class="muted small" style="margin-top:8px">Quem tem usuário do Trello é adicionado como membro do card.${admin ? '' : ' Só administradores podem incluir ou remover pessoas.'}</div>
+          <div class="muted small" style="margin-top:8px">Quem tem usuário do Trello e já faz parte do quadro entra como membro do card.${admin ? '' : ' Só administradores podem incluir ou remover pessoas.'}</div>
         </div>
       </aside>
     </div>`;
@@ -713,7 +714,7 @@ async function pageClients(main) {
   S.clients = await api('GET', '/api/clients');
   main.innerHTML = `
     <div class="head"><h1>Clientes <span class="muted small">(${S.clients.length})</span></h1>
-      <div class="actions"><input id="cFilter" placeholder="Filtrar…" style="width:220px"><button class="btn" id="addClient">+ Novo cliente</button></div></div>
+      <div class="actions"><input id="cFilter" placeholder="Filtrar…" style="width:220px">${S.me.role === 'admin' ? '<a class="btn ghost" href="#/clientes/importar">Importar planilha</a>' : ''}<button class="btn" id="addClient">+ Novo cliente</button></div></div>
     <div class="card">${
       S.clients.length
         ? `<div class="table-wrap"><table class="table"><thead><tr><th>Nome fantasia</th><th class="hide-sm">Razão social</th><th>CNPJ</th><th class="hide-sm">Contato</th><th>Tickets</th><th></th></tr></thead><tbody>
@@ -736,6 +737,191 @@ async function pageClients(main) {
   };
 }
 
+// ---------- importação de clientes ----------
+const IMPORT_FIELDS = [
+  { key: 'nome_fantasia', label: 'Nome fantasia *', names: ['nome fantasia', 'fantasia', 'nome', 'cliente', 'nome do cliente', 'apelido'] },
+  { key: 'razao_social', label: 'Razão social', names: ['razao social', 'razao', 'nome empresarial', 'empresa'] },
+  { key: 'cnpj', label: 'CNPJ / CPF', names: ['cnpj', 'cpf', 'cnpj cpf', 'cpf cnpj', 'documento', 'doc', 'cnpj ou cpf'] },
+  { key: 'contato', label: 'Contato (solicitante)', names: ['contato', 'responsavel', 'nome contato', 'nome do contato', 'pessoa de contato', 'solicitante'] },
+  { key: 'telefone', label: 'Telefone', names: ['telefone', 'fone', 'celular', 'whatsapp', 'tel', 'telefone 1', 'telefone principal'] },
+  { key: 'email', label: 'E-mail', names: ['email', 'e mail', 'mail', 'email principal'] },
+  { key: 'observacoes', label: 'Observações', names: ['observacoes', 'observacao', 'obs', 'notas'] },
+];
+const headerKey = (s) => norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Sugere a coluna da planilha para cada campo (nome exato primeiro, depois "contém").
+function guessMapping(headers) {
+  const keys = headers.map(headerKey);
+  const used = new Set();
+  const map = {};
+  for (const pass of ['exact', 'contains']) {
+    for (const f of IMPORT_FIELDS) {
+      if (map[f.key] !== undefined) continue;
+      const idx = keys.findIndex((k, i) => !used.has(i) && k && f.names.some((n) => (pass === 'exact' ? k === n : k.includes(n))));
+      if (idx >= 0) {
+        map[f.key] = idx;
+        used.add(idx);
+      }
+    }
+  }
+  return map;
+}
+
+// CSV simples com aspas; detecta ";" ou "," (Excel brasileiro usa ";").
+function parseCsv(text) {
+  const first = text.split(/\r?\n/, 1)[0];
+  const sep = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') (cell += '"'), i++;
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) row.push(cell), (cell = '');
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell), rows.push(row), (row = []), (cell = '');
+    } else cell += ch;
+  }
+  if (cell || row.length) row.push(cell), rows.push(row);
+  return rows;
+}
+
+function decodeText(buf) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, '');
+  } catch {
+    return new TextDecoder('windows-1252').decode(buf); // CSV salvo pelo Excel em português
+  }
+}
+
+function loadSheetJs() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.onload = () => resolve(window.XLSX);
+    s.onerror = () => reject(new Error('Não foi possível carregar o leitor de Excel. Salve a planilha como CSV e tente de novo.'));
+    document.head.append(s);
+  });
+}
+
+async function readSpreadsheet(file) {
+  const buf = await file.arrayBuffer();
+  let rows;
+  if (/\.(csv|txt)$/i.test(file.name)) rows = parseCsv(decodeText(buf));
+  else {
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.read(buf, { type: 'array' });
+    rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+  }
+  rows = rows.map((r) => r.map((v) => (v === null || v === undefined ? '' : String(v).trim()))).filter((r) => r.some(Boolean));
+  if (rows.length < 2) throw new Error('A planilha precisa ter uma linha de cabeçalho e ao menos um cliente.');
+  return { headers: rows[0], data: rows.slice(1) };
+}
+
+function downloadTemplate() {
+  const csv = '﻿' + 'Nome fantasia;Razão social;CNPJ;Contato;Telefone;E-mail;Observações\r\nPadaria Exemplo;Exemplo Alimentos LTDA;12.345.678/0001-90;Maria;(11) 99999-0000;contato@exemplo.com.br;Revenda X\r\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'modelo-importacao-clientes.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function pageImportClients(main) {
+  setNav('clientes');
+  if (S.me.role !== 'admin') return (main.innerHTML = '<div class="empty">Apenas administradores importam clientes.</div>');
+  main.innerHTML = `
+    <div class="head"><h1>Importar clientes</h1><a class="btn ghost" href="#/clientes">Voltar para clientes</a></div>
+    <div class="steps">
+      <div class="card pad">
+        <h2>1. Escolha a planilha</h2>
+        <p class="muted">Excel (.xlsx, .xls), OpenDocument (.ods) ou CSV. A primeira linha deve ter os nomes das colunas.
+          A plataforma pega só o que precisa (nome fantasia, razão social, CNPJ/CPF, contato, telefone, e-mail, observações) e ignora o resto.</p>
+        <div class="actions" style="justify-content:flex-start">
+          <label class="btn" style="margin:0">Selecionar arquivo<input type="file" id="impFile" accept=".xlsx,.xls,.ods,.csv,.txt" hidden></label>
+          <button class="btn ghost" type="button" id="impTemplate">Baixar planilha modelo</button>
+          <span class="muted small" id="impName"></span>
+        </div>
+      </div>
+      <div id="impStep2"></div>
+    </div>`;
+  $('#impTemplate').onclick = downloadTemplate;
+  $('#impFile').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    $('#impName').textContent = file.name;
+    try {
+      const sheet = await readSpreadsheet(file);
+      renderImportMapping($('#impStep2'), sheet);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+}
+
+function renderImportMapping(box, { headers, data }) {
+  const map = guessMapping(headers);
+  const colOpts = (sel) => `<option value="">— não importar —</option>` + headers.map((h, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(h || `Coluna ${i + 1}`)}</option>`).join('');
+  box.innerHTML = `
+    <div class="card pad">
+      <h2>2. Confira as colunas <span class="muted small">(${data.length} linhas encontradas)</span></h2>
+      <p class="muted small">Reconhecemos as colunas automaticamente pelo nome. Ajuste se algo estiver errado.</p>
+      <div class="row" id="impMap">${IMPORT_FIELDS.map((f) => `<div class="field"><label>${f.label}</label><select data-field="${f.key}">${colOpts(map[f.key])}</select></div>`).join('')}</div>
+      <h3 style="margin:8px 0">Prévia (primeiras 8 linhas)</h3>
+      <div class="table-wrap" id="impPreview"></div>
+      <label class="check" style="margin:14px 0"><input type="checkbox" id="impUpdate" checked> Atualizar clientes já cadastrados (mesmo CNPJ, ou mesmo nome fantasia quando não há CNPJ). Campos vazios na planilha não apagam dados existentes.</label>
+      <div class="actions" style="justify-content:flex-start"><button class="btn" id="impGo">Importar</button><span class="muted small" id="impProgress"></span></div>
+      <div id="impResult"></div>
+    </div>`;
+  const current = () => Object.fromEntries($$('#impMap select').map((s) => [s.dataset.field, s.value === '' ? null : Number(s.value)]));
+  const mapped = () => {
+    const m = current();
+    return data.map((r) => Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, m[f.key] === null ? '' : r[m[f.key]] || ''])));
+  };
+  const preview = () => {
+    const rows = mapped().slice(0, 8);
+    $('#impPreview').innerHTML = `<table class="table"><thead><tr>${IMPORT_FIELDS.map((f) => `<th>${esc(f.label.replace(' *', ''))}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${IMPORT_FIELDS.map((f) => `<td>${esc(r[f.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    const valid = mapped().filter((r) => r.nome_fantasia || r.razao_social).length;
+    $('#impGo').textContent = `Importar ${valid} cliente(s)`;
+    $('#impGo').disabled = !valid;
+  };
+  $$('#impMap select').forEach((s) => (s.onchange = preview));
+  preview();
+
+  $('#impGo').onclick = async (e) => {
+    const rows = mapped();
+    const total = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, errors: [] };
+    try {
+      await busy(e.target, async () => {
+        for (let i = 0; i < rows.length; i += 500) {
+          $('#impProgress').textContent = `Enviando ${Math.min(i + 500, rows.length)} de ${rows.length}…`;
+          const r = await api('POST', '/api/clients/import', { clientes: rows.slice(i, i + 500), atualizar: $('#impUpdate').checked });
+          for (const k of ['inserted', 'updated', 'unchanged', 'skipped']) total[k] += r[k];
+          total.errors.push(...r.errors.map((m) => m.replace(/Linha (\d+)/, (_, n) => `Linha ${Number(n) + i + 1}`)));
+        }
+      });
+      $('#impProgress').textContent = '';
+      await refreshRefs();
+      $('#impResult').innerHTML = `<div class="card pad" style="margin-top:14px;background:#f0fdf4;border-color:#bbf7d0">
+        <b>Importação concluída.</b> ${total.inserted} novo(s), ${total.updated} atualizado(s), ${total.unchanged} sem alteração, ${total.skipped} ignorado(s).
+        ${total.errors.length ? `<ul class="small">${total.errors.slice(0, 20).map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+        <div style="margin-top:8px"><a href="#/clientes">Ver clientes →</a></div></div>`;
+      toast('Clientes importados.');
+    } catch (err) {
+      $('#impProgress').textContent = '';
+      fail(err);
+    }
+  };
+}
+
 // ---------- equipe ----------
 function userDialog(u, after) {
   const editing = !!u;
@@ -746,11 +932,13 @@ function userDialog(u, after) {
      ${editing ? `<div class="field"><label>E-mail</label><input value="${esc(u.email)}" disabled></div>` : '<div class="field"><label>E-mail (login) *</label><input name="email" type="email" required></div>'}
      <div class="row">
        <div class="field"><label>Perfil</label><select name="role">${opts([['agente', 'Agente'], ['admin', 'Administrador']], u.role)}</select></div>
-       <div class="field"><label>Usuário do Trello</label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="ex.: joaosilva"></div>
+       <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
      </div>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
-     <p class="muted small">O usuário do Trello aparece no perfil da pessoa em trello.com (após o @). Ele é usado para adicioná-la aos cards que acompanha.</p>
+     <p class="muted small">Usuário do Trello é opcional: o técnico usa a plataforma normalmente sem ele, e os cards já recebem a etiqueta "Técnico: nome".
+       Se preenchido (nome após o @ no perfil do Trello) e a pessoa já fizer parte do quadro, ela também entra como membro dos cards que acompanha.
+       Ninguém é convidado para o quadro automaticamente.</p>
      <div class="actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" type="submit">Salvar</button></div>`,
     async (data) => {
       if (editing) await api('PUT', `/api/users/${u.id}`, { ...data, active: data.active === '1' });
@@ -788,7 +976,7 @@ async function pageProfile(main) {
     <form class="card pad" id="profForm" style="max-width:520px">
       <div class="field"><label>Nome</label><input name="name" value="${esc(S.me.name)}" required></div>
       <div class="field"><label>E-mail</label><input value="${esc(S.me.email)}" disabled></div>
-      <div class="field"><label>Usuário do Trello</label><input name="trello_username" value="${esc(S.me.trello_username || '')}" placeholder="ex.: joaosilva"></div>
+      <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(S.me.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
       <div class="field"><label>Nova senha (opcional)</label><input name="password" type="password" minlength="8" autocomplete="new-password"></div>
       <div class="actions"><button class="btn" type="submit">Salvar</button></div>
     </form>`;
@@ -852,7 +1040,49 @@ async function pageConfig(main) {
         <p class="muted">Última sincronização do Trello: ${cfg.lastSync ? fmt(cfg.lastSync) : 'nunca'}</p>
         <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="syncNow" ${cfg.boardId ? '' : 'disabled'}>Sincronizar agora</button><button class="btn ghost" id="relabel" ${cfg.boardId ? '' : 'disabled'}>Aplicar etiquetas de técnico nos cards existentes</button><a class="btn ghost" href="/api/export.csv">Exportar todos os tickets (CSV)</a></div>
       </div>
+
+      <div class="card pad" id="integration">
+        <h2>4. Integração de clientes (API)</h2>
+        <p class="muted">Para o sistema interno enviar os clientes automaticamente, sem planilha. Os clientes são criados ou atualizados pelo CNPJ (ou pelo nome fantasia, quando não há CNPJ).</p>
+        <p id="apiTokenStatus" class="small muted">Carregando…</p>
+        <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="apiToken">Gerar token de integração</button></div>
+        <div id="apiTokenShow"></div>
+        <details style="margin-top:12px"><summary><b>Como chamar (para a equipe de TI)</b></summary>
+          <pre class="code">POST ${esc(location.origin)}/api/integracao/clientes
+Authorization: Bearer SEU_TOKEN
+Content-Type: application/json
+
+[
+  { "nome_fantasia": "Padaria Exemplo", "razao_social": "Exemplo Alimentos LTDA",
+    "cnpj": "12.345.678/0001-90", "contato": "Maria", "telefone": "(11) 99999-0000",
+    "email": "contato@exemplo.com.br", "observacoes": "Revenda X" }
+]</pre>
+          <p class="small muted">Só <code>nome_fantasia</code> (ou <code>razao_social</code>) é obrigatório. Aceita até 20.000 clientes por envio.
+            Resposta: <code>{"inserted":10,"updated":3,"unchanged":480,"skipped":0,"errors":[]}</code>.
+            Para não atualizar os existentes, envie <code>{"clientes":[...],"atualizar":false}</code>.</p>
+        </details>
+      </div>
     </div>`;
+
+  api('GET', '/api/settings/integration')
+    .then((s) => {
+      $('#apiTokenStatus').textContent = s.hasToken ? `Token ativo, gerado em ${fmt(s.createdAt)}. Gerar outro invalida o anterior.` : 'Nenhum token gerado ainda.';
+      if (s.hasToken) $('#apiToken').textContent = 'Gerar novo token (substitui o atual)';
+    })
+    .catch(() => {});
+  $('#apiToken').onclick = async (e) => {
+    if ($('#apiToken').textContent.includes('substitui') && !confirm('O token atual deixará de funcionar. Continuar?')) return;
+    try {
+      const { token } = await busy(e.target, () => api('POST', '/api/settings/integration/token'));
+      $('#apiTokenShow').innerHTML = `<div class="card pad" style="margin-top:10px;background:#fffbeb;border-color:#fde68a">
+        <b>Copie agora — este token não será mostrado de novo:</b>
+        <div style="display:flex;gap:8px;margin-top:6px"><input id="apiTokenValue" readonly value="${esc(token)}" class="mono"><button class="btn ghost" id="apiTokenCopy">Copiar</button></div></div>`;
+      $('#apiTokenCopy').onclick = () => navigator.clipboard.writeText(token).then(() => toast('Token copiado.'));
+      $('#apiTokenStatus').textContent = 'Token ativo, gerado agora.';
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   const credForm = $('#credForm');
   if (!cfg.fromEnv)
