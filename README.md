@@ -17,6 +17,21 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   **API de integração** (`POST /api/integracao/clientes` com token gerado em Configurações). Casa por CNPJ
   (ou nome fantasia) — reimportar não duplica.
 
+### Setores (ex.: Suporte Técnico e Suporte Fiscal)
+
+- Cada ticket pertence a um **setor** e cada agente a um setor. O agente vê **só a fila, o painel e os tickets do
+  próprio setor**; administradores escolhem o setor no menu lateral (ou "Todos os setores").
+- Cada setor tem **seu quadro no Trello** (Configurações → Quadros) e **suas categorias**.
+- Clientes, login e numeração `AAAAMMDDNNNN` são compartilhados (sem números repetidos entre setores).
+- Administradores podem **transferir** um ticket de setor (o card muda de quadro junto).
+- Novos setores podem ser criados em **Categorias e canais**.
+
+### Categorias, subcategorias e canais editáveis
+
+Em **Categorias e canais** (administradores): incluir, renomear, reordenar e remover canais de atendimento,
+categorias (por setor) e subcategorias (por categoria). Os tickets guardam o nome escolhido, então mudanças
+valem para novos tickets e não alteram o histórico.
+
 ### Onde ficam os anexos
 
 Os anexos ficam **somente no Trello** (no card do ticket). O banco guarda apenas nome, tipo e tamanho, e a
@@ -129,9 +144,11 @@ src/db.js          PostgreSQL (produção) ou SQLite (local), criação das tabe
 src/tickets.js     regras dos tickets, numeração e espelhamento no Trello
 src/trello.js      cliente da API do Trello (quadro, listas, cards, membros, anexos)
 src/clients.js     importação de clientes (planilha/API) e token de integração
+src/catalog.js     setores, canais, categorias e subcategorias (cadastros editáveis)
 src/auth.js        senhas (scrypt) e sessão por cookie assinado
 src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
 public/            interface (HTML/CSS/JS, sem framework)
 ```
 
-Para mudar nomes de listas, categorias ou canais, edite `src/constants.js`.
+Categorias e canais são editados pela própria plataforma. Para mudar os nomes das listas (etapas) do Trello,
+edite `src/constants.js`.
