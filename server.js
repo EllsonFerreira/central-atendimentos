@@ -10,7 +10,8 @@ const auth = require('./src/auth');
 const trello = require('./src/trello');
 const tickets = require('./src/tickets');
 const clients = require('./src/clients');
-const { STATUSES, PRIORITIES, CATEGORIES, CHANNELS } = require('./src/constants');
+const catalog = require('./src/catalog');
+const { STATUSES, PRIORITIES } = require('./src/constants');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -27,12 +28,22 @@ const now = () => new Date().toISOString();
 // ---------- autenticação ----------
 async function requireAuth(req, res, next) {
   const uid = auth.readSession(req);
-  const user = uid && (await db.one('SELECT id, name, email, role, trello_username, active FROM users WHERE id = ?', [uid]));
+  const user = uid && (await db.one('SELECT id, name, email, role, trello_username, active, sector_id FROM users WHERE id = ?', [uid]));
   if (!user || !user.active) return res.status(401).json({ error: 'Não autenticado.' });
   req.user = user;
   next();
 }
 const requireAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Apenas administradores.' }));
+
+// Setor visível: agente sempre o próprio; administrador o pedido em ?sector= (ou todos).
+const sectorScope = (req) => (req.user.role === 'admin' ? Number(req.query.sector) || null : Number(req.user.sector_id));
+
+// Carrega o ticket da rota garantindo que o usuário pode acessá-lo.
+async function ticketFor(req) {
+  const t = await tickets.getTicket(req.params.number);
+  if (!t || !tickets.canAccess(req.user, t)) throw fail(404, 'Ticket não encontrado.');
+  return t;
+}
 
 const loginAttempts = new Map();
 function checkRate(ip) {
@@ -51,9 +62,10 @@ app.post('/api/setup', wrap(async (req, res) => {
   if (row.n > 0) throw fail(400, 'A plataforma já foi configurada.');
   const { name, email, password } = req.body;
   if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, e-mail e uma senha de no mínimo 8 caracteres.');
+  const first = await db.one('SELECT id FROM sectors ORDER BY sort, id');
   const u = await db.one(
-    `INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?) RETURNING id`,
-    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), now()]
+    `INSERT INTO users (name, email, password_hash, role, sector_id, created_at) VALUES (?, ?, ?, 'admin', ?, ?) RETURNING id`,
+    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), first ? first.id : null, now()]
   );
   auth.setSession(res, u.id);
   res.json({ ok: true });
@@ -95,21 +107,57 @@ app.use('/api', wrap(requireAuth));
 
 app.get('/api/me', (req, res) => res.json(req.user));
 
-app.get('/api/meta', (req, res) => res.json({ statuses: STATUSES, priorities: PRIORITIES, categories: CATEGORIES, channels: CHANNELS }));
+app.get('/api/meta', wrap(async (req, res) => {
+  // `categories`/`channels` (só nomes) mantidos para telas abertas antes da atualização.
+  const c = await catalog.list();
+  res.json({
+    statuses: STATUSES,
+    priorities: PRIORITIES,
+    channels: c.channels.map((x) => x.name),
+    categories: c.categories.filter((x) => x.sector_id === Number(req.user.sector_id)).map((x) => x.name),
+  });
+}));
+
+// ---------- cadastros: setores, canais, categorias, subcategorias ----------
+app.get('/api/catalog', wrap(async (req, res) => res.json(await catalog.list())));
+app.post('/api/catalog', requireAdmin, wrap(async (req, res) => res.json(await catalog.create(req.body))));
+app.put('/api/catalog/:id', requireAdmin, wrap(async (req, res) => {
+  await catalog.rename(req.params.id, req.body.name);
+  res.json({ ok: true });
+}));
+app.post('/api/catalog/:id/move', requireAdmin, wrap(async (req, res) => {
+  await catalog.move(req.params.id, req.body.dir);
+  res.json({ ok: true });
+}));
+app.delete('/api/catalog/:id', requireAdmin, wrap(async (req, res) => {
+  await catalog.remove(req.params.id);
+  res.json({ ok: true });
+}));
+app.post('/api/sectors', requireAdmin, wrap(async (req, res) => res.json(await catalog.createSector(req.body.name))));
+app.put('/api/sectors/:id', requireAdmin, wrap(async (req, res) => {
+  await catalog.renameSector(req.params.id, req.body.name);
+  res.json({ ok: true });
+}));
 
 // ---------- usuários ----------
 app.get('/api/users', wrap(async (req, res) => {
-  res.json(await db.all('SELECT id, name, email, role, trello_username, active FROM users ORDER BY name'));
+  res.json(await db.all('SELECT id, name, email, role, trello_username, active, sector_id FROM users ORDER BY name'));
 }));
 
+async function validSector(id) {
+  if (!Number(id) || !(await catalog.sectorExists(id))) throw fail(400, 'Selecione o setor.');
+  return Number(id);
+}
+
 app.post('/api/users', requireAdmin, wrap(async (req, res) => {
-  const { name, email, password, role, trello_username } = req.body;
+  const { name, email, password, role, trello_username, sector_id } = req.body;
   if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, e-mail e senha (mín. 8 caracteres).');
   if (await db.one('SELECT id FROM users WHERE email = ?', [email.trim().toLowerCase()])) throw fail(400, 'E-mail já cadastrado.');
+  const sid = await validSector(sector_id);
   if (trello_username) await validateTrelloUser(trello_username);
   await db.all(
-    'INSERT INTO users (name, email, password_hash, role, trello_username, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), now()]
+    'INSERT INTO users (name, email, password_hash, role, trello_username, sector_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, now()]
   );
   res.json({ ok: true });
 }));
@@ -118,16 +166,19 @@ app.put('/api/users/:id', wrap(async (req, res) => {
   const id = Number(req.params.id);
   const isSelf = id === req.user.id;
   if (!isSelf && req.user.role !== 'admin') throw fail(403, 'Apenas administradores.');
-  const { name, role, trello_username, active, password } = req.body;
+  const { name, role, trello_username, active, password, sector_id } = req.body;
   if (trello_username) await validateTrelloUser(trello_username);
   const u = await db.one('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) throw fail(404, 'Usuário não encontrado.');
   const canAdmin = req.user.role === 'admin' && !isSelf;
-  await db.all('UPDATE users SET name = ?, trello_username = ?, role = ?, active = ? WHERE id = ?', [
+  // Setor: administradores definem o de qualquer pessoa (inclusive o próprio, que é só o padrão de visão).
+  const sid = req.user.role === 'admin' && sector_id !== undefined ? await validSector(sector_id) : u.sector_id;
+  await db.all('UPDATE users SET name = ?, trello_username = ?, role = ?, active = ?, sector_id = ? WHERE id = ?', [
     (name || u.name).trim(),
     trello_username !== undefined ? cleanTrello(trello_username) : u.trello_username,
     canAdmin && role ? (role === 'admin' ? 'admin' : 'agente') : u.role,
     canAdmin && active !== undefined ? (active ? 1 : 0) : u.active,
+    sid,
     id,
   ]);
   if (password) {
@@ -198,6 +249,8 @@ app.get('/api/tickets', wrap(async (req, res) => {
   const where = [];
   const params = [];
   const { status, priority, assignee, client, q, open } = req.query;
+  const sector = sectorScope(req);
+  if (sector) where.push('t.sector_id = ?') && params.push(sector);
   if (status) where.push('t.status = ?') && params.push(status);
   if (open === '1') where.push("t.status <> 'concluido'");
   if (priority) where.push('t.priority = ?') && params.push(priority);
@@ -211,8 +264,8 @@ app.get('/api/tickets', wrap(async (req, res) => {
     params.push(like, like, like, like);
   }
   const rows = await db.all(
-    `SELECT t.id, t.number, t.title, t.status, t.priority, t.category, t.created_at, t.updated_at, t.trello_card_url,
-            c.nome_fantasia, a.name AS assignee_name
+    `SELECT t.id, t.number, t.title, t.status, t.priority, t.category, t.subcategory, t.created_at, t.updated_at, t.trello_card_url,
+            t.sector_id, c.nome_fantasia, a.name AS assignee_name
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY t.updated_at DESC LIMIT 500`,
@@ -222,12 +275,16 @@ app.get('/api/tickets', wrap(async (req, res) => {
 }));
 
 app.get('/api/tickets/stats', wrap(async (req, res) => {
-  const rows = await db.all('SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets GROUP BY status');
-  const mine = await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id = ? AND status <> 'concluido'", [req.user.id]);
-  const unassigned = await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id IS NULL AND status <> 'concluido'");
-  const today = await db.one('SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE number LIKE ?', [dayPrefix() + '%']);
+  const sector = sectorScope(req);
+  const sw = sector ? ' AND sector_id = ?' : '';
+  const sp = sector ? [sector] : [];
+  const rows = await db.all(`SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE 1 = 1${sw} GROUP BY status`, sp);
+  const mine = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id = ? AND status <> 'concluido'${sw}`, [req.user.id, ...sp]);
+  const unassigned = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id IS NULL AND status <> 'concluido'${sw}`, sp);
+  const today = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE number LIKE ?${sw}`, [dayPrefix() + '%', ...sp]);
   const byAssignee = await db.all(
-    'SELECT assignee_id, status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets GROUP BY assignee_id, status'
+    `SELECT assignee_id, status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE 1 = 1${sw} GROUP BY assignee_id, status`,
+    sp
   );
   res.json({
     byStatus: Object.fromEntries(rows.map((r) => [r.status, r.n])),
@@ -250,17 +307,17 @@ app.post('/api/tickets', upload.array('files'), wrap(async (req, res) => {
 }));
 
 app.get('/api/tickets/:number', wrap(async (req, res) => {
-  const t = await tickets.getTicket(req.params.number);
-  if (!t) throw fail(404, 'Ticket não encontrado.');
-  res.json(t);
+  res.json(await ticketFor(req));
 }));
 
 app.put('/api/tickets/:number', wrap(async (req, res) => {
+  await ticketFor(req);
   await tickets.updateTicket(req.params.number, req.body, req.user);
   res.json({ ok: true });
 }));
 
 app.post('/api/tickets/:number/actions', upload.array('files'), wrap(async (req, res) => {
+  await ticketFor(req);
   await tickets.addAction(
     req.params.number,
     { body: req.body.body, internal: req.body.internal === '1', status: req.body.status || null },
@@ -281,7 +338,8 @@ app.delete('/api/tickets/:number/followers/:userId', requireAdmin, wrap(async (r
 }));
 
 app.post('/api/tickets/:number/trello', wrap(async (req, res) => {
-  if (!(await trello.isReady())) throw fail(400, 'Trello não configurado. Veja Configurações.');
+  const current = await ticketFor(req);
+  if (!(await trello.isReady(current.sector_id))) throw fail(400, 'O quadro do Trello deste setor não está configurado. Veja Configurações.');
   await tickets.createTrelloCard(req.params.number);
   const t = await tickets.getTicket(req.params.number);
   if (!t.trello_card_id) throw fail(502, t.trello_error || 'Falha ao criar o card.');
@@ -289,6 +347,8 @@ app.post('/api/tickets/:number/trello', wrap(async (req, res) => {
 }));
 
 app.get('/api/attachments/:id', wrap(async (req, res) => {
+  const owner = await db.one('SELECT t.sector_id FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
+  if (!owner || !tickets.canAccess(req.user, owner)) throw fail(404, 'Anexo não encontrado.');
   let a;
   try {
     a = await tickets.attachmentContent(req.params.id);
@@ -304,12 +364,16 @@ app.get('/api/attachments/:id', wrap(async (req, res) => {
 }));
 
 app.get('/api/export.csv', wrap(async (req, res) => {
+  const sector = sectorScope(req);
   const rows = await db.all(
-    `SELECT t.number, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.channel, t.requester_name,
-            a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
-       FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id ORDER BY t.number`
+    `SELECT t.number, s.name AS setor, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.subcategory, t.channel,
+            t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
+       FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
+       LEFT JOIN sectors s ON s.id = t.sector_id
+      ${sector ? 'WHERE t.sector_id = ?' : ''} ORDER BY t.number`,
+    sector ? [sector] : []
   );
-  const header = ['Ticket', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Canal', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
+  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const date = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: process.env.APP_TZ || 'America/Sao_Paulo' }) : '');
   const label = (list, k) => (list.find((x) => x.key === k) || { label: k }).label;
@@ -329,17 +393,15 @@ app.get('/api/export.csv', wrap(async (req, res) => {
 // ---------- Trello ----------
 app.get('/api/settings/trello', wrap(async (req, res) => {
   const { key, token } = await trello.credentials();
-  const lists = {};
-  for (const s of STATUSES) lists[s.key] = await db.getSetting(`trello_list_${s.key}`);
+  const boards = [];
+  for (const s of await db.all('SELECT id, name FROM sectors ORDER BY sort, id')) boards.push({ sector_id: s.id, sector_name: s.name, ...(await trello.boardInfo(s.id)) });
   res.json({
     keySet: !!key,
     tokenSet: !!token,
     fromEnv: !!(process.env.TRELLO_KEY && process.env.TRELLO_TOKEN),
     key: req.user.role === 'admin' ? key || '' : '',
-    boardId: await db.getSetting('trello_board_id'),
-    boardUrl: await db.getSetting('trello_board_url'),
     lastSync: await db.getSetting('trello_last_sync'),
-    lists,
+    boards,
   });
 }));
 
@@ -356,11 +418,13 @@ app.put('/api/settings/trello', requireAdmin, wrap(async (req, res) => {
 }));
 
 app.post('/api/settings/trello/board', requireAdmin, wrap(async (req, res) => {
-  const name = String(req.body.name || 'Suporte Técnico — Atendimentos').trim();
+  const sid = await validSector(req.body.sector_id);
+  const sector = await db.one('SELECT name FROM sectors WHERE id = ?', [sid]);
+  const name = String(req.body.name || `${sector.name} — Atendimentos`).trim();
   // Aceita o ID, o link curto ou a URL completa (trello.com/b/<link>/nome).
   const raw = String(req.body.existingBoardId || '').trim();
   const existingBoardId = (raw.match(/trello\.com\/b\/([^/?#]+)/) || [])[1] || raw || null;
-  const board = await trello.setupBoard({ name, existingBoardId });
+  const board = await trello.setupBoard({ name, existingBoardId, sid });
   res.json(board);
 }));
 
