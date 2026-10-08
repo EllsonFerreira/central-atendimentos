@@ -52,8 +52,46 @@ const opts = (items, selected, empty) =>
   items.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(selected ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const statusOpts = (sel, empty) => opts(S.meta.statuses.map((s) => [s.key, s.label]), sel, empty);
 const prioOpts = (sel, empty) => opts(S.meta.priorities.map((p) => [p.key, p.label]), sel, empty);
-const userOpts = (sel, empty) => opts(S.users.filter((u) => u.active).map((u) => [u.id, u.name]), sel, empty);
 const formData = (form) => Object.fromEntries(new FormData(form));
+
+// ---------- setores e cadastros ----------
+const isAdmin = () => !!S.me && S.me.role === 'admin';
+const sectorName = (id) => (S.catalog.sectors.find((s) => s.id === Number(id)) || {}).name || '—';
+const sectorOpts = (sel, empty) => opts(S.catalog.sectors.map((s) => [s.id, s.name]), sel, empty);
+// Setor em exibição: agente = o dele; administrador = o escolhido no menu ('' = todos).
+const viewSector = () => (isAdmin() ? S.viewSector : String(S.me.sector_id));
+const withSector = (qs = '') => {
+  const p = new URLSearchParams(qs);
+  if (isAdmin() && S.viewSector) p.set('sector', S.viewSector);
+  return p.toString();
+};
+// Pessoas que atendem um setor (agentes dele + administradores).
+const sectorUsers = (sid) => S.users.filter((u) => u.active && (!sid || u.role === 'admin' || Number(u.sector_id) === Number(sid)));
+const userOpts = (sel, empty, sid) => opts(sectorUsers(sid).map((u) => [u.id, u.name]), sel, empty);
+// Mantém na lista um valor antigo que não existe mais no cadastro (tickets antigos).
+const namesWith = (names, sel) => (sel && !names.includes(sel) ? [...names, sel] : names);
+const channelOpts = (sel) => opts(namesWith(S.catalog.channels.map((c) => c.name), sel).map((n) => [n, n]), sel, '—');
+const categoriesOf = (sid) => S.catalog.categories.filter((c) => c.sector_id === Number(sid));
+const categoryOpts = (sid, sel) => opts(namesWith(categoriesOf(sid).map((c) => c.name), sel).map((n) => [n, n]), sel, '—');
+function subcategoryOpts(sid, category, sel) {
+  const cat = categoriesOf(sid).find((c) => c.name === category);
+  return opts(namesWith(cat ? cat.subs.map((s) => s.name) : [], sel).map((n) => [n, n]), sel, '—');
+}
+// Liga os selects Categoria → Subcategoria (e Setor → Categoria, quando houver).
+function bindCategorySelects(form, getSector, currentSub = '') {
+  const refreshSubs = (sel = '') => {
+    form.subcategory.innerHTML = subcategoryOpts(getSector(), form.category.value, sel);
+    form.subcategory.closest('.field').hidden = form.subcategory.options.length <= 1; // só "—": sem subcategorias
+  };
+  form.category.addEventListener('change', () => refreshSubs());
+  refreshSubs(currentSub);
+  return {
+    sectorChanged() {
+      form.category.innerHTML = categoryOpts(getSector(), '');
+      refreshSubs();
+    },
+  };
+}
 
 async function busy(btn, fn) {
   btn.disabled = true;
@@ -170,17 +208,24 @@ async function boot() {
   }
   S.meta = await api('GET', '/api/meta');
   await refreshRefs();
+  // Administrador: lembra o setor escolhido no menu (padrão: o próprio setor).
+  let saved = null;
+  try {
+    saved = localStorage.getItem('ca_sector');
+  } catch {}
+  S.viewSector = isAdmin() ? (saved !== null ? saved : String(S.me.sector_id || '')) : String(S.me.sector_id);
+  if (S.viewSector && !S.catalog.sectors.some((s) => String(s.id) === S.viewSector)) S.viewSector = '';
   renderShell();
   route();
 }
 
 async function refreshRefs() {
-  [S.users, S.clients] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/clients')]);
+  [S.users, S.clients, S.catalog] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/clients'), api('GET', '/api/catalog')]);
 }
 
 async function refreshCounts() {
   try {
-    S.stats = await api('GET', '/api/tickets/stats');
+    S.stats = await api('GET', '/api/tickets/stats?' + withSector());
   } catch {
     return;
   }
@@ -199,6 +244,11 @@ function renderShell() {
     <div class="shell">
       <aside class="side">
         <div class="brand"><i>✓</i> Central de Atendimentos</div>
+        <div class="sector-pick">${
+          admin
+            ? `<select id="sectorSel" title="Setor em exibição">${sectorOpts(S.viewSector, 'Todos os setores')}</select>`
+            : `<span>${esc(sectorName(S.me.sector_id))}</span>`
+        }</div>
         <nav>
           <a href="#/" data-nav="painel">Painel</a>
           <a href="#/novo" data-nav="novo">+ Novo ticket</a>
@@ -210,6 +260,7 @@ function renderShell() {
           <div class="sep">Cadastros</div>
           <a href="#/clientes" data-nav="clientes">Clientes</a>
           ${admin ? '<a href="#/usuarios" data-nav="usuarios">Equipe</a>' : ''}
+          ${admin ? '<a href="#/cadastros" data-nav="cadastros">Categorias e canais</a>' : ''}
           ${admin ? '<a href="#/config" data-nav="config">Configurações / Trello</a>' : ''}
           <a href="#/perfil" data-nav="perfil">Meu perfil</a>
         </nav>
@@ -229,6 +280,15 @@ function renderShell() {
     await api('POST', '/api/logout');
     showAuth();
   };
+  const sel = $('#sectorSel');
+  if (sel)
+    sel.onchange = () => {
+      S.viewSector = sel.value;
+      try {
+        localStorage.setItem('ca_sector', sel.value);
+      } catch {}
+      route();
+    };
   $('#searchForm').onsubmit = (e) => {
     e.preventDefault();
     const q = e.target.q.value.trim();
@@ -257,6 +317,7 @@ async function route() {
     else if (path === '/clientes') await pageClients(main);
     else if (path === '/clientes/importar') await pageImportClients(main);
     else if (path === '/usuarios') await pageUsers(main);
+    else if (path === '/cadastros') await pageCatalog(main);
     else if (path === '/config') await pageConfig(main);
     else if (path === '/perfil') await pageProfile(main);
     else main.innerHTML = '<div class="empty">Página não encontrada.</div>';
@@ -270,10 +331,10 @@ window.addEventListener('hashchange', route);
 // ---------- painel ----------
 async function pageDashboard(main) {
   setNav('painel');
-  const [stats, recent] = await Promise.all([api('GET', '/api/tickets/stats'), api('GET', '/api/tickets?open=1')]);
+  const [stats, recent] = await Promise.all([api('GET', '/api/tickets/stats?' + withSector()), api('GET', '/api/tickets?' + withSector('open=1'))]);
   const open = S.meta.statuses.filter((s) => s.key !== 'concluido').reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
   main.innerHTML = `
-    <div class="head"><h1>Painel</h1><span class="muted">${new Date().toLocaleDateString('pt-BR', { dateStyle: 'full' })}</span></div>
+    <div class="head"><h1>Painel <span class="muted small">· ${esc(viewSector() ? sectorName(viewSector()) : 'Todos os setores')}</span></h1><span class="muted">${new Date().toLocaleDateString('pt-BR', { dateStyle: 'full' })}</span></div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Abertos hoje</div><div class="n">${stats.today}</div></div>
       <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">Em aberto (todos)</div><div class="n">${open}</div></a>
@@ -292,7 +353,10 @@ async function pageDashboard(main) {
 // Tabela técnico × status, cada número abre a lista filtrada.
 function techMatrix(byAssignee) {
   const count = (uid, st) => (byAssignee.find((r) => (r.assignee_id ?? null) === uid && r.status === st) || { n: 0 }).n;
-  const people = S.users.filter((u) => u.active || byAssignee.some((r) => r.assignee_id === u.id)).map((u) => ({ id: u.id, name: u.name }));
+  const sid = viewSector();
+  const people = S.users
+    .filter((u) => byAssignee.some((r) => r.assignee_id === u.id) || (u.active && (!sid || Number(u.sector_id) === Number(sid))))
+    .map((u) => ({ id: u.id, name: u.name }));
   if (byAssignee.some((r) => r.assignee_id == null)) people.push({ id: null, name: 'Sem responsável' });
   const cell = (uid, st) => {
     const n = count(uid, st);
@@ -322,7 +386,7 @@ function ticketTable(rows) {
       .map(
         (t) => `<tr class="click" data-go="#/tickets/${t.number}">
         <td class="mono">${t.number}</td>
-        <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}${t.category ? ' · ' + esc(t.category) : ''}</div></td>
+        <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}${t.category ? ' · ' + esc(t.category) : ''}${t.subcategory ? ' › ' + esc(t.subcategory) : ''}${isAdmin() && !viewSector() ? ` · <b>${esc(sectorName(t.sector_id))}</b>` : ''}</div></td>
         <td>${badge(t.status)}</td>
         <td class="hide-sm">${prio(t.priority)}</td>
         <td class="hide-sm">${esc(t.assignee_name || '—')}</td>
@@ -344,20 +408,20 @@ async function pageTickets(main, params) {
   const assignee = params.get('assignee') || '';
   const navKey = status ? `st-${status}` : assignee === 'me' ? 'meus' : 'tickets';
   setNav(navKey);
-  const rows = await api('GET', '/api/tickets?' + params.toString());
+  const rows = await api('GET', '/api/tickets?' + withSector(params));
   const client = params.get('client') ? S.clients.find((c) => String(c.id) === params.get('client')) : null;
   const tech = S.users.find((u) => String(u.id) === assignee);
   const who = assignee === 'me' ? 'Meus tickets' : assignee === 'none' ? 'Sem responsável' : tech ? tech.name : client ? `Tickets — ${client.nome_fantasia}` : '';
   const title = [who, status ? statusOf(status).label : ''].filter(Boolean).join(' · ') || 'Tickets';
   main.innerHTML = `
     <div class="head"><h1>${esc(title)} <span class="muted small">(${rows.length})</span></h1>
-      <div class="actions"><a class="btn ghost" href="/api/export.csv">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
+      <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector()}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
     <div class="card">
       <form class="filters" id="filters">
         <input name="q" placeholder="Buscar…" value="${esc(params.get('q') || '')}">
         <select name="status"><option value="">Todos os status</option><option value="__open" ${params.get('open') === '1' && !status ? 'selected' : ''}>Somente em aberto</option>${statusOpts(status)}</select>
         <select name="priority">${prioOpts(params.get('priority'), 'Todas as prioridades')}</select>
-        <select name="assignee"><option value="">Todos os responsáveis</option><option value="me" ${assignee === 'me' ? 'selected' : ''}>Meus</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${userOpts(assignee)}</select>
+        <select name="assignee"><option value="">Todos os responsáveis</option><option value="me" ${assignee === 'me' ? 'selected' : ''}>Meus</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${userOpts(assignee, undefined, viewSector())}</select>
         <button class="btn ghost" type="submit">Filtrar</button>
       </form>
       ${ticketTable(rows)}
@@ -462,6 +526,7 @@ function clientAutocomplete(root, onChange) {
 async function pageNewTicket(main) {
   setNav('novo');
   const admin = S.me.role === 'admin';
+  const sectorId = viewSector() || String(S.me.sector_id || (S.catalog.sectors[0] || {}).id);
   const trelloTag = (u) => (u.trello_username ? `<span class="muted small">@${esc(u.trello_username)}</span>` : '');
   main.innerHTML = `
     <div class="head"><h1>Novo ticket</h1><span class="muted small">O número (AAAAMMDD + sequencial) é gerado ao salvar.</span></div>
@@ -479,26 +544,40 @@ async function pageNewTicket(main) {
         ${pickerHtml}
       </div>
       <div class="card pad">
-        <div class="row"><div class="field"><label>Canal</label><select name="channel">${opts(S.meta.channels.map((c) => [c, c]), '', '—')}</select></div>
-          <div class="field"><label>Categoria</label><select name="category">${opts(S.meta.categories.map((c) => [c, c]), '', '—')}</select></div></div>
-        <div class="row"><div class="field"><label>Prioridade</label><select name="priority">${prioOpts('media')}</select></div>
-          <div class="field"><label>Status inicial</label><select name="status">${statusOpts('em_analise')}</select></div></div>
         ${
           admin
-            ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(S.me.id, 'Sem responsável')}</select></div>
-        <div class="field"><label>Acompanhamento</label>
-          <div class="followers-box">${S.users
-            .filter((u) => u.active)
-            .map((u) => `<label class="check"><input type="checkbox" name="followers" value="${u.id}" ${u.id === S.me.id ? 'checked' : ''}> ${esc(u.name)} ${trelloTag(u)}</label>`)
-            .join('')}</div></div>`
-            : `<div class="field"><label>Responsável e acompanhamento no Trello</label>
-          <div class="followers-box">${esc(S.me.name)} ${trelloTag(S.me)}</div>
-          <div class="muted small" style="margin-top:4px">Definido pelo seu login. Só administradores podem alterar.</div></div>`
+            ? `<div class="field"><label>Setor</label><select name="sector_id">${sectorOpts(sectorId)}</select></div>`
+            : `<div class="field"><label>Setor</label><input value="${esc(sectorName(sectorId))}" disabled></div>`
         }
+        <div class="row"><div class="field"><label>Canal</label><select name="channel">${channelOpts('')}</select></div>
+          <div class="field"><label>Prioridade</label><select name="priority">${prioOpts('media')}</select></div></div>
+        <div class="row"><div class="field"><label>Categoria</label><select name="category">${categoryOpts(sectorId, '')}</select></div>
+          <div class="field"><label>Subcategoria</label><select name="subcategory"></select></div></div>
+        <div class="field"><label>Status inicial</label><select name="status">${statusOpts('em_analise')}</select></div>
+        <div id="peopleBox"></div>
         <div class="actions"><a class="btn ghost" href="#/tickets">Cancelar</a><button class="btn" type="submit">Abrir ticket</button></div>
       </div>
     </form>`;
   const form = $('#newForm');
+  const currentSector = () => (admin ? form.sector_id.value : sectorId);
+  const people = () => {
+    $('#peopleBox').innerHTML = admin
+      ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(S.me.id, 'Sem responsável', currentSector())}</select></div>
+        <div class="field"><label>Acompanhamento</label>
+          <div class="followers-box">${sectorUsers(currentSector())
+            .map((u) => `<label class="check"><input type="checkbox" name="followers" value="${u.id}" ${u.id === S.me.id ? 'checked' : ''}> ${esc(u.name)} ${trelloTag(u)}</label>`)
+            .join('')}</div></div>`
+      : `<div class="field"><label>Responsável e acompanhamento no Trello</label>
+          <div class="followers-box">${esc(S.me.name)} ${trelloTag(S.me)}</div>
+          <div class="muted small" style="margin-top:4px">Definido pelo seu login. Só administradores podem alterar.</div></div>`;
+  };
+  people();
+  const cats = bindCategorySelects(form, currentSector);
+  if (admin)
+    form.sector_id.onchange = () => {
+      cats.sectorChanged();
+      people();
+    };
   const picker = attachPicker($('.picker', form), form.description);
   const showClient = (c) => {
     $('#clientInfo').innerHTML = c
@@ -562,7 +641,7 @@ async function pageTicket(main, number) {
       <div>
         <div class="num mono">#${t.number}</div>
         <h1>${esc(t.title)}</h1>
-        <div class="muted">${esc(t.nome_fantasia)} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
+        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span> ${esc(t.nome_fantasia)} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
       </div>
       <div style="text-align:right">
         <div style="margin-bottom:8px">${badge(t.status)} ${prio(t.priority)}</div>
@@ -589,12 +668,18 @@ async function pageTicket(main, number) {
         <form class="card pad" id="propForm">
           <h3>Propriedades</h3>
           <div class="field"><label>Título</label><input name="title" value="${esc(t.title)}"></div>
-          <div class="field"><label>Status</label><select name="status">${statusOpts(t.status)}</select></div>
-          <div class="row"><div class="field"><label>Prioridade</label><select name="priority">${prioOpts(t.priority)}</select></div>
-            <div class="field"><label>Categoria</label><select name="category">${opts(S.meta.categories.map((c) => [c, c]), t.category, '—')}</select></div></div>
           ${
             admin
-              ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(t.assignee_id, 'Sem responsável')}</select></div>`
+              ? `<div class="field"><label>Setor <span class="muted">(transferir)</span></label><select name="sector_id">${sectorOpts(t.sector_id)}</select></div>`
+              : ''
+          }
+          <div class="row"><div class="field"><label>Status</label><select name="status">${statusOpts(t.status)}</select></div>
+            <div class="field"><label>Prioridade</label><select name="priority">${prioOpts(t.priority)}</select></div></div>
+          <div class="field"><label>Categoria</label><select name="category">${categoryOpts(t.sector_id, t.category)}</select></div>
+          <div class="field"><label>Subcategoria</label><select name="subcategory"></select></div>
+          ${
+            admin
+              ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(t.assignee_id, 'Sem responsável', t.sector_id)}</select></div>`
               : `<div class="field"><label>Responsável</label><input value="${esc(t.assignee_name || 'Sem responsável')}" disabled></div>`
           }
           <div class="actions"><button class="btn" type="submit">Salvar</button></div>
@@ -657,10 +742,22 @@ async function pageTicket(main, number) {
       fail(err);
     }
   };
-  $('#propForm').onsubmit = async (e) => {
+  const propForm = $('#propForm');
+  const propSector = () => (admin ? propForm.sector_id.value : t.sector_id);
+  const cats = bindCategorySelects(propForm, propSector, t.subcategory || '');
+  if (admin)
+    propForm.sector_id.onchange = () => {
+      cats.sectorChanged();
+      propForm.assignee_id.innerHTML = userOpts(propForm.assignee_id.value, 'Sem responsável', propSector());
+    };
+  propForm.onsubmit = async (e) => {
     e.preventDefault();
+    const data = formData(e.target);
+    if (admin && Number(data.sector_id) !== Number(t.sector_id)) {
+      if (!confirm(`Transferir o ticket para o setor ${sectorName(data.sector_id)}? O card vai para o quadro do Trello desse setor.`)) return;
+    }
     try {
-      await busy($('#propForm button'), () => api('PUT', `/api/tickets/${number}`, formData(e.target)));
+      await busy($('#propForm button'), () => api('PUT', `/api/tickets/${number}`, data));
       toast('Ticket atualizado.');
       reload();
     } catch (err) {
@@ -925,15 +1022,17 @@ function renderImportMapping(box, { headers, data }) {
 // ---------- equipe ----------
 function userDialog(u, after) {
   const editing = !!u;
-  u = u || { role: 'agente', active: 1 };
+  u = u || { role: 'agente', active: 1, sector_id: viewSector() || S.me.sector_id };
   dialog(
     `<h2>${editing ? 'Editar membro da equipe' : 'Novo membro da equipe'}</h2>
      <div class="field"><label>Nome *</label><input name="name" required value="${esc(u.name || '')}"></div>
      ${editing ? `<div class="field"><label>E-mail</label><input value="${esc(u.email)}" disabled></div>` : '<div class="field"><label>E-mail (login) *</label><input name="email" type="email" required></div>'}
      <div class="row">
+       <div class="field"><label>Setor *</label><select name="sector_id" required>${sectorOpts(u.sector_id)}</select></div>
        <div class="field"><label>Perfil</label><select name="role">${opts([['agente', 'Agente'], ['admin', 'Administrador']], u.role)}</select></div>
-       <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
      </div>
+     <p class="muted small" style="margin-top:-4px">Agentes veem só os chamados do seu setor. Administradores veem todos (o setor é só o padrão ao entrar).</p>
+     <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
      <p class="muted small">Usuário do Trello é opcional: o técnico usa a plataforma normalmente sem ele, e os cards já recebem a etiqueta "Técnico: nome".
@@ -955,10 +1054,10 @@ async function pageUsers(main) {
   S.users = await api('GET', '/api/users');
   main.innerHTML = `
     <div class="head"><h1>Equipe</h1><button class="btn" id="addUser">+ Novo membro</button></div>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
     ${S.users
       .map(
-        (u) => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
+        (u) => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${esc(sectorName(u.sector_id))}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
         <td>${u.trello_username ? '@' + esc(u.trello_username) : '<span class="muted">—</span>'}</td>
         <td>${u.active ? 'Ativo' : '<span class="muted">Inativo</span>'}</td>
         <td><button class="btn ghost sm" data-edit="${u.id}">Editar</button></td></tr>`
@@ -967,6 +1066,94 @@ async function pageUsers(main) {
     </tbody></table></div></div>`;
   $('#addUser').onclick = () => userDialog(null, () => pageUsers(main));
   $$('[data-edit]').forEach((b) => (b.onclick = () => userDialog(S.users.find((u) => String(u.id) === b.dataset.edit), () => pageUsers(main))));
+}
+
+// ---------- cadastros: canais, categorias, subcategorias e setores ----------
+async function pageCatalog(main) {
+  setNav('cadastros');
+  if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
+  S.catalog = await api('GET', '/api/catalog');
+  if (!S.catTab || !S.catalog.sectors.some((s) => String(s.id) === S.catTab)) S.catTab = String(viewSector() || S.catalog.sectors[0].id);
+  const tools = (item, i, list) => `<span class="cat-tools">
+      <button type="button" data-act="up" data-id="${item.id}" title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+      <button type="button" data-act="down" data-id="${item.id}" title="Descer" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
+      <button type="button" data-act="rename" data-id="${item.id}" data-name="${esc(item.name)}" title="Renomear">✎</button>
+      <button type="button" data-act="del" data-id="${item.id}" data-name="${esc(item.name)}" title="Remover">🗑</button></span>`;
+  const addForm = (kind, extra, placeholder) =>
+    `<form class="cat-add" data-kind="${kind}" ${extra}><input name="name" placeholder="${placeholder}" maxlength="120" required><button class="btn ghost sm" type="submit">Adicionar</button></form>`;
+  const cats = categoriesOf(S.catTab);
+  main.innerHTML = `
+    <div class="head"><h1>Categorias e canais</h1></div>
+    <p class="muted" style="margin-top:-8px">Alterações valem para novos tickets. Tickets antigos mantêm o nome que foi escolhido na época.</p>
+    <div class="cat-grid">
+      <div class="card pad">
+        <h2>Categorias e subcategorias</h2>
+        <div class="tabs">${S.catalog.sectors.map((s) => `<button type="button" class="tab ${String(s.id) === S.catTab ? 'on' : ''}" data-tab="${s.id}">${esc(s.name)}</button>`).join('')}</div>
+        ${cats.length ? '' : '<p class="muted">Nenhuma categoria neste setor ainda.</p>'}
+        ${cats
+          .map(
+            (c, i) => `<div class="cat-item">
+          <div class="cat-row"><b>${esc(c.name)}</b>${tools(c, i, cats)}</div>
+          <div class="cat-subs">
+            ${c.subs.map((s, j) => `<div class="cat-row sub"><span>› ${esc(s.name)}</span>${tools(s, j, c.subs)}</div>`).join('')}
+            ${addForm('subcategoria', `data-parent="${c.id}"`, `Nova subcategoria de "${esc(c.name)}"…`)}
+          </div>
+        </div>`
+          )
+          .join('')}
+        <div style="margin-top:12px">${addForm('categoria', `data-sector="${S.catTab}"`, 'Nova categoria…')}</div>
+      </div>
+      <div>
+        <div class="card pad">
+          <h2>Canais de atendimento</h2>
+          ${S.catalog.channels.map((c, i, l) => `<div class="cat-row"><span>${esc(c.name)}</span>${tools(c, i, l)}</div>`).join('')}
+          <div style="margin-top:10px">${addForm('canal', '', 'Novo canal…')}</div>
+        </div>
+        <div class="card pad" style="margin-top:16px">
+          <h2>Setores</h2>
+          ${S.catalog.sectors
+            .map((s) => `<div class="cat-row"><span>${esc(s.name)}</span><span class="cat-tools"><button type="button" data-sector-rename="${s.id}" data-name="${esc(s.name)}" title="Renomear">✎</button></span></div>`)
+            .join('')}
+          <form id="sectorAdd" class="cat-add" style="margin-top:10px"><input name="name" placeholder="Novo setor…" maxlength="80" required><button class="btn ghost sm" type="submit">Adicionar</button></form>
+          <p class="muted small">Um setor novo precisa do seu quadro do Trello (Configurações) e de agentes vinculados (Equipe).</p>
+        </div>
+      </div>
+    </div>`;
+
+  const reload = () => pageCatalog(main).catch(fail);
+  const run = (p) => p.then(reload).catch(fail);
+  $$('[data-tab]').forEach((b) => (b.onclick = () => ((S.catTab = b.dataset.tab), reload())));
+  $$('.cat-add[data-kind]').forEach(
+    (f) =>
+      (f.onsubmit = (e) => {
+        e.preventDefault();
+        run(api('POST', '/api/catalog', { kind: f.dataset.kind, name: f.elements.namedItem('name').value, parent_id: f.dataset.parent, sector_id: f.dataset.sector }));
+      })
+  );
+  $$('[data-act]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const id = b.dataset.id;
+        if (b.dataset.act === 'up' || b.dataset.act === 'down') return run(api('POST', `/api/catalog/${id}/move`, { dir: b.dataset.act }));
+        if (b.dataset.act === 'rename') {
+          const name = prompt('Novo nome:', b.dataset.name);
+          if (name && name.trim() && name.trim() !== b.dataset.name) run(api('PUT', `/api/catalog/${id}`, { name }));
+          return;
+        }
+        if (confirm(`Remover "${b.dataset.name}"? (subcategorias dele também saem; tickets antigos não mudam)`)) run(api('DELETE', `/api/catalog/${id}`));
+      })
+  );
+  $$('[data-sector-rename]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const name = prompt('Novo nome do setor:', b.dataset.name);
+        if (name && name.trim()) run(api('PUT', `/api/sectors/${b.dataset.sectorRename}`, { name }).then(() => refreshRefs()).then(() => renderShell()));
+      })
+  );
+  $('#sectorAdd').onsubmit = (e) => {
+    e.preventDefault();
+    run(api('POST', '/api/sectors', { name: e.target.elements.namedItem('name').value }).then(() => refreshRefs()).then(() => renderShell()));
+  };
 }
 
 async function pageProfile(main) {
@@ -1000,6 +1187,7 @@ async function pageConfig(main) {
   setNav('config');
   const cfg = await api('GET', '/api/settings/trello');
   const ready = cfg.keySet && cfg.tokenSet;
+  const anyBoard = cfg.boards.some((b) => b.boardId);
   const tokenUrl = cfg.key
     ? `https://trello.com/1/authorize?expiration=never&scope=read,write&response_type=token&name=${encodeURIComponent('Central de Atendimentos')}&key=${encodeURIComponent(cfg.key)}`
     : null;
@@ -1022,23 +1210,31 @@ async function pageConfig(main) {
       </form>
 
       <div class="card pad">
-        <h2>2. Quadro de atendimentos</h2>
-        ${cfg.boardId ? `<p>Quadro configurado: <a href="${esc(cfg.boardUrl)}" target="_blank" rel="noopener">${esc(cfg.boardUrl)}</a></p>` : '<p class="muted">Nenhum quadro configurado ainda.</p>'}
-        <div class="lists-ok">${S.meta.statuses.map((s) => `<div>${cfg.lists[s.key] ? '✅' : '⬜'} ${esc(s.trello)}</div>`).join('')}</div>
-        <form id="boardForm" style="margin-top:14px">
-          <div class="row">
-            <div class="field"><label>Nome do novo quadro</label><input name="name" value="Suporte Técnico — Atendimentos"></div>
-            <div class="field"><label>…ou ID/link curto de um quadro existente</label><input name="existingBoardId" placeholder="ex.: AbC123xY (trello.com/b/AbC123xY)"></div>
-          </div>
-          <div class="actions"><button class="btn" type="submit" ${ready ? '' : 'disabled title="Conecte ao Trello primeiro"'}>${cfg.boardId ? 'Recriar / reconfigurar quadro' : 'Criar quadro com as listas'}</button></div>
-        </form>
-        <p class="muted small">Cria (ou completa) as 6 listas de status e as etiquetas de prioridade. Mover um card de lista no Trello atualiza o status aqui automaticamente (a cada ~2 min).</p>
+        <h2>2. Quadros de atendimento (um por setor)</h2>
+        <p class="muted small">Cada setor tem seu próprio quadro no Trello. Cria (ou completa) as 6 listas de status e as etiquetas de prioridade.
+          Mover um card de lista no Trello atualiza o status aqui automaticamente (a cada ~2 min).</p>
+        ${cfg.boards
+          .map(
+            (b) => `<div class="board-box">
+          <h3 style="margin:0 0 8px;color:var(--text);text-transform:none;letter-spacing:0;font-size:15px">${esc(b.sector_name)}</h3>
+          ${b.boardId ? `<p style="margin:0 0 6px">Quadro: <a href="${esc(b.boardUrl)}" target="_blank" rel="noopener">${esc(b.boardUrl)}</a></p>` : '<p class="muted" style="margin:0 0 6px">Nenhum quadro configurado ainda.</p>'}
+          <div class="lists-ok">${S.meta.statuses.map((s) => `<div>${b.lists[s.key] ? '✅' : '⬜'} ${esc(s.trello)}</div>`).join('')}</div>
+          <form class="board-form" data-sector="${b.sector_id}" style="margin-top:12px">
+            <div class="row">
+              <div class="field"><label>Nome do novo quadro</label><input name="name" value="${esc(b.sector_name)} — Atendimentos"></div>
+              <div class="field"><label>…ou ID/link curto de um quadro existente</label><input name="existingBoardId" placeholder="ex.: AbC123xY (trello.com/b/AbC123xY)"></div>
+            </div>
+            <div class="actions"><button class="btn" type="submit" ${ready ? '' : 'disabled title="Conecte ao Trello primeiro"'}>${b.boardId ? 'Reconfigurar quadro' : 'Criar quadro com as listas'}</button></div>
+          </form>
+        </div>`
+          )
+          .join('')}
       </div>
 
       <div class="card pad">
         <h2>3. Sincronização e exportação</h2>
         <p class="muted">Última sincronização do Trello: ${cfg.lastSync ? fmt(cfg.lastSync) : 'nunca'}</p>
-        <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="syncNow" ${cfg.boardId ? '' : 'disabled'}>Sincronizar agora</button><button class="btn ghost" id="relabel" ${cfg.boardId ? '' : 'disabled'}>Aplicar etiquetas de técnico nos cards existentes</button><a class="btn ghost" href="/api/export.csv">Exportar todos os tickets (CSV)</a></div>
+        <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="syncNow" ${anyBoard ? '' : 'disabled'}>Sincronizar agora</button><button class="btn ghost" id="relabel" ${anyBoard ? '' : 'disabled'}>Aplicar etiquetas de técnico nos cards existentes</button><a class="btn ghost" href="/api/export.csv">Exportar todos os tickets (CSV)</a></div>
       </div>
 
       <div class="card pad" id="integration">
@@ -1096,18 +1292,21 @@ Content-Type: application/json
       }
       pageConfig(main);
     };
-  $('#boardForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const d = formData(e.target);
-    if (!d.existingBoardId) delete d.existingBoardId;
-    try {
-      const b = await busy($('#boardForm button'), () => api('POST', '/api/settings/trello/board', d));
-      toast(`Quadro "${b.name}" pronto.`);
-      pageConfig(main);
-    } catch (err) {
-      fail(err);
-    }
-  };
+  $$('.board-form').forEach(
+    (form) =>
+      (form.onsubmit = async (e) => {
+        e.preventDefault();
+        const d = { ...formData(form), sector_id: form.dataset.sector };
+        if (!d.existingBoardId) delete d.existingBoardId;
+        try {
+          const b = await busy($('button', form), () => api('POST', '/api/settings/trello/board', d));
+          toast(`Quadro "${b.name}" pronto.`);
+          pageConfig(main);
+        } catch (err) {
+          fail(err);
+        }
+      })
+  );
   $('#relabel').onclick = (e) =>
     busy(e.target, () => api('POST', '/api/trello/relabel'))
       .then((r) => toast(`Etiquetas aplicadas em ${r.updated} de ${r.total} card(s).`))
