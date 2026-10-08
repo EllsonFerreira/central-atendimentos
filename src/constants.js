@@ -19,10 +19,13 @@ const PRIORITIES = [
 // Cores das etiquetas "Técnico: <nome>" (sem repetir as cores das prioridades).
 const TECH_LABEL_COLORS = ['blue', 'purple', 'sky', 'pink', 'lime', 'black', 'blue_dark', 'purple_dark', 'sky_dark', 'pink_dark', 'lime_dark', 'black_light'];
 
-const CATEGORIES = ['Dúvida', 'Erro / Falha', 'Instalação / Configuração', 'Solicitação', 'Melhoria', 'Treinamento', 'Outros'];
-const CHANNELS = ['Telefone', 'WhatsApp', 'E-mail', 'Chat', 'Acesso remoto', 'Presencial'];
 
 const statusByKey = (k) => STATUSES.find((s) => s.key === k);
 const priorityByKey = (k) => PRIORITIES.find((p) => p.key === k);
+
+// Listas antigas: canais e categorias agora são cadastros editáveis (src/catalog.js).
+// Mantidas só por compatibilidade durante a atualização.
+const CATEGORIES = [];
+const CHANNELS = [];
 
 module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey };

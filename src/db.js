@@ -124,13 +124,64 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS sectors (
+  id ${ID},
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS catalog (
+  id ${ID},
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  parent_id INTEGER REFERENCES catalog(id) ON DELETE CASCADE,
+  sector_id INTEGER REFERENCES sectors(id),
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 `;
 
 const all = (sql, params) => driver.all(sql, params);
 const one = async (sql, params) => (await driver.all(sql, params))[0] || null;
 
+async function addColumn(table, column, type) {
+  if (usePg) return driver.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
+  const cols = await all(`PRAGMA table_info(${table})`);
+  if (!cols.some((c) => c.name === column)) await driver.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
+// Cadastros iniciais (só quando as tabelas estão vazias).
+const DEFAULT_SECTORS = ['Suporte Técnico', 'Suporte Fiscal'];
+const DEFAULT_CHANNELS = ['Telefone', 'WhatsApp', 'E-mail', 'Chat', 'Acesso remoto', 'Presencial'];
+const DEFAULT_CATEGORIES = {
+  1: ['Dúvida', 'Erro / Falha', 'Instalação / Configuração', 'Solicitação', 'Melhoria', 'Treinamento', 'Outros'],
+  2: ['SPED Fiscal (EFD ICMS/IPI)', 'SPED Contribuições', 'EFD-Reinf', 'DRE / Balanço', 'Lançamento de notas', 'Apuração de impostos', 'Dúvida fiscal', 'Outros'],
+};
+
 async function init() {
   await driver.exec(SCHEMA);
+  await addColumn('tickets', 'sector_id', 'INTEGER');
+  await addColumn('tickets', 'subcategory', 'TEXT');
+  await addColumn('users', 'sector_id', 'INTEGER');
+  const ts = new Date().toISOString();
+  if (!(await one('SELECT id FROM sectors'))) {
+    for (const [i, name] of DEFAULT_SECTORS.entries()) await all('INSERT INTO sectors (name, sort, created_at) VALUES (?, ?, ?)', [name, i, ts]);
+  }
+  if (!(await one('SELECT id FROM catalog'))) {
+    for (const [i, name] of DEFAULT_CHANNELS.entries()) {
+      await all("INSERT INTO catalog (kind, name, sort, created_at) VALUES ('canal', ?, ?, ?)", [name, i, ts]);
+    }
+    for (const [sid, names] of Object.entries(DEFAULT_CATEGORIES)) {
+      for (const [i, name] of names.entries()) {
+        await all("INSERT INTO catalog (kind, name, sector_id, sort, created_at) VALUES ('categoria', ?, ?, ?, ?)", [name, Number(sid), i, ts]);
+      }
+    }
+  }
+  // Dados anteriores aos setores pertencem ao Suporte Técnico.
+  const first = await one('SELECT id FROM sectors ORDER BY sort, id');
+  await all('UPDATE tickets SET sector_id = ? WHERE sector_id IS NULL', [first.id]);
+  await all('UPDATE users SET sector_id = ? WHERE sector_id IS NULL', [first.id]);
+  await driver.exec('CREATE INDEX IF NOT EXISTS idx_tickets_sector ON tickets(sector_id)');
 }
 
 async function getSetting(key) {

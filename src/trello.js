@@ -36,20 +36,27 @@ async function api(method, path, body) {
   }
 }
 
-async function boardId() {
-  return db.getSetting('trello_board_id');
+// Cada setor tem seu quadro. As chaves do 1º setor não têm sufixo (compatível com a versão sem setores).
+const sk = (base, sid) => (Number(sid || 1) === 1 ? base : `${base}@${sid}`);
+
+async function boardId(sid) {
+  return db.getSetting(sk('trello_board_id', sid));
 }
 
-// Pronto para uso = credenciais + quadro configurado.
-async function isReady() {
+async function hasCredentials() {
   const { key, token } = await credentials();
-  return !!(key && token && (await boardId()));
+  return !!(key && token);
+}
+
+// Pronto para uso = credenciais + quadro do setor configurado.
+async function isReady(sid) {
+  return (await hasCredentials()) && !!(await boardId(sid));
 }
 
 const normalize = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-// Cria o quadro (ou adota um existente) com as listas de status e etiquetas de prioridade.
-async function setupBoard({ name, existingBoardId }) {
+// Cria o quadro do setor (ou adota um existente) com as listas de status e etiquetas de prioridade.
+async function setupBoard({ name, existingBoardId, sid }) {
   const board = existingBoardId
     ? await api('GET', `/boards/${encodeURIComponent(existingBoardId)}?fields=name,url`)
     : await api('POST', '/boards/', { name, defaultLists: false, defaultLabels: false, prefs_permissionLevel: 'private' });
@@ -58,7 +65,7 @@ async function setupBoard({ name, existingBoardId }) {
   for (const s of STATUSES) {
     let list = lists.find((l) => normalize(l.name) === normalize(s.trello));
     if (!list) list = await api('POST', '/lists', { name: s.trello, idBoard: board.id, pos: 'bottom' });
-    await db.setSetting(`trello_list_${s.key}`, list.id);
+    await db.setSetting(sk(`trello_list_${s.key}`, sid), list.id);
   }
 
   const labels = await api('GET', `/boards/${board.id}/labels`);
@@ -66,26 +73,33 @@ async function setupBoard({ name, existingBoardId }) {
     const name = `Prioridade ${p.label}`;
     let label = labels.find((l) => normalize(l.name) === normalize(name));
     if (!label) label = await api('POST', '/labels', { name, color: p.trelloColor, idBoard: board.id });
-    await db.setSetting(`trello_label_${p.key}`, label.id);
+    await db.setSetting(sk(`trello_label_${p.key}`, sid), label.id);
   }
 
-  await db.setSetting('trello_board_id', board.id);
-  await db.setSetting('trello_board_url', board.url || `https://trello.com/b/${board.id}`);
+  await db.setSetting(sk('trello_board_id', sid), board.id);
+  await db.setSetting(sk('trello_board_url', sid), board.url || `https://trello.com/b/${board.id}`);
   return { id: board.id, url: board.url, name: board.name };
 }
 
-async function listIdFor(status) {
-  return db.getSetting(`trello_list_${status}`);
+// Situação do quadro de um setor (tela de Configurações).
+async function boardInfo(sid) {
+  const lists = {};
+  for (const s of STATUSES) lists[s.key] = await db.getSetting(sk(`trello_list_${s.key}`, sid));
+  return { boardId: await boardId(sid), boardUrl: await db.getSetting(sk('trello_board_url', sid)), lists };
 }
 
-async function labelIdFor(priority) {
-  return db.getSetting(`trello_label_${priority}`);
+async function listIdFor(status, sid) {
+  return db.getSetting(sk(`trello_list_${status}`, sid));
 }
 
-// Etiqueta "Técnico: <nome>" do responsável; criada no quadro na primeira vez.
-async function techLabelId(user) {
+async function labelIdFor(priority, sid) {
+  return db.getSetting(sk(`trello_label_${priority}`, sid));
+}
+
+// Etiqueta "Técnico: <nome>" do responsável; criada no quadro do setor na primeira vez.
+async function techLabelId(user, sid) {
   if (!user || !user.name) return null;
-  const board = await boardId();
+  const board = await boardId(sid);
   const name = `Técnico: ${user.name}`;
   const labels = await api('GET', `/boards/${board}/labels?fields=name`);
   const found = labels.find((l) => normalize(l.name) === normalize(name));
@@ -95,24 +109,32 @@ async function techLabelId(user) {
 }
 
 // Etiquetas do card: prioridade + técnico responsável.
-async function cardLabels({ priority, assignee }) {
-  return [await labelIdFor(priority), await techLabelId(assignee)].filter(Boolean);
+async function cardLabels({ priority, assignee }, sid) {
+  return [await labelIdFor(priority, sid), await techLabelId(assignee, sid)].filter(Boolean);
 }
 
-async function createCard({ status, priority, assignee, name, desc }) {
-  const idList = await listIdFor(status);
-  if (!idList) throw new Error(`Lista do Trello para o status "${status}" não configurada.`);
-  return api('POST', '/cards', { idList, name, desc, idLabels: await cardLabels({ priority, assignee }), pos: 'top' });
+async function createCard({ status, priority, assignee, name, desc, sid }) {
+  const idList = await listIdFor(status, sid);
+  if (!idList) throw new Error(`Lista do Trello para o status "${status}" não configurada neste setor.`);
+  return api('POST', '/cards', { idList, name, desc, idLabels: await cardLabels({ priority, assignee }, sid), pos: 'top' });
 }
 
 // `labels` = { priority, assignee } recalcula as etiquetas do card.
-async function updateCard(cardId, { status, labels, name, desc }) {
+async function updateCard(cardId, { status, labels, name, desc, sid }) {
   const body = {};
   if (name) body.name = name;
   if (desc) body.desc = desc;
-  if (status) body.idList = await listIdFor(status);
-  if (labels) body.idLabels = await cardLabels(labels);
+  if (status) body.idList = await listIdFor(status, sid);
+  if (labels) body.idLabels = await cardLabels(labels, sid);
   return api('PUT', `/cards/${cardId}`, body);
+}
+
+// Transferência de setor: o card vai para a lista equivalente no quadro do outro setor.
+async function moveCardToSector(cardId, { status, labels, sid }) {
+  const idBoard = await boardId(sid);
+  const idList = await listIdFor(status, sid);
+  if (!idBoard || !idList) throw new Error('O quadro do Trello do setor de destino não está configurado.');
+  return api('PUT', `/cards/${cardId}`, { idBoard, idList, idLabels: await cardLabels(labels, sid) });
 }
 
 async function addComment(cardId, text) {
@@ -137,7 +159,7 @@ async function memberId(username) {
 
 // Adiciona a pessoa ao card (acompanhamento) somente se ela já for membro do quadro.
 // Ninguém é convidado automaticamente: o plano grátis do Trello aceita só 10 colaboradores.
-async function addMemberToCard(cardId, username) {
+async function addMemberToCard(cardId, username, sid) {
   let id;
   try {
     id = await memberId(username);
@@ -145,7 +167,7 @@ async function addMemberToCard(cardId, username) {
     console.warn(`[trello] usuário "${username}" não encontrado; ignorado.`);
     return false;
   }
-  const members = await api('GET', `/boards/${await boardId()}/members?fields=id`);
+  const members = await api('GET', `/boards/${await boardId(sid)}/members?fields=id`);
   if (!members.some((m) => m.id === id)) return false;
   const card = await api('GET', `/cards/${cardId}?fields=idMembers`);
   if (!card.idMembers.includes(id)) await api('POST', `/cards/${cardId}/idMembers`, { value: id });
@@ -168,11 +190,11 @@ async function removeMemberFromCard(cardId, username) {
 }
 
 // Retorna { cardId: status } de acordo com a lista em que cada card está no Trello.
-async function cardStatuses() {
-  const board = await boardId();
+async function cardStatuses(sid) {
+  const board = await boardId(sid);
   const listToStatus = {};
   for (const s of STATUSES) {
-    const id = await listIdFor(s.key);
+    const id = await listIdFor(s.key, sid);
     if (id) listToStatus[id] = s.key;
   }
   const cards = await api('GET', `/boards/${board}/cards?fields=idList`);
@@ -187,9 +209,12 @@ module.exports = {
   credentials,
   whoAmI,
   isReady,
+  hasCredentials,
   setupBoard,
+  boardInfo,
   createCard,
   updateCard,
+  moveCardToSector,
   addComment,
   uploadAttachment,
   downloadAttachment,

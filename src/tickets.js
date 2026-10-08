@@ -25,11 +25,13 @@ async function nextTicketNumber() {
 async function getTicket(number) {
   const t = await db.one(
     `SELECT t.*, c.nome_fantasia, c.razao_social, c.cnpj, c.contato AS client_contato, c.telefone AS client_telefone,
-            c.email AS client_email, a.name AS assignee_name, a.trello_username AS assignee_trello, u.name AS created_by_name
+            c.email AS client_email, a.name AS assignee_name, a.trello_username AS assignee_trello, u.name AS created_by_name,
+            s.name AS sector_name
        FROM tickets t
        JOIN clients c ON c.id = t.client_id
        LEFT JOIN users a ON a.id = t.assignee_id
        LEFT JOIN users u ON u.id = t.created_by
+       LEFT JOIN sectors s ON s.id = t.sector_id
       WHERE t.number = ?`,
     [number]
   );
@@ -61,7 +63,8 @@ function cardDesc(t) {
     `**Cliente (nome fantasia):** ${t.nome_fantasia}`,
     t.razao_social || t.cnpj ? `**Razão social / CNPJ:** ${t.razao_social || '-'} / ${t.cnpj || '-'}` : null,
     `**Solicitante:** ${t.requester_name || '-'}${t.requester_contact ? ` (${t.requester_contact})` : ''}`,
-    `**Canal:** ${t.channel || '-'}  |  **Categoria:** ${t.category || '-'}  |  **Prioridade:** ${priorityByKey(t.priority)?.label || t.priority}`,
+    `**Setor:** ${t.sector_name || '-'}  |  **Canal:** ${t.channel || '-'}`,
+    `**Categoria:** ${t.category || '-'}${t.subcategory ? ` › ${t.subcategory}` : ''}  |  **Prioridade:** ${priorityByKey(t.priority)?.label || t.priority}`,
     `**Responsável:** ${t.assignee_name || 'Não atribuído'}`,
     `**Aberto em:** ${fmtDate(t.created_at)} por ${t.created_by_name || '-'}`,
     process.env.APP_URL ? `**Ver na plataforma:** ${process.env.APP_URL.replace(/\/$/, '')}/#/tickets/${t.number}` : null,
@@ -76,8 +79,9 @@ function cardDesc(t) {
 }
 
 // Executa uma operação no Trello sem derrubar a operação principal; guarda o erro no ticket.
-async function trelloSafe(ticketId, fn) {
-  if (!(await trello.isReady())) return;
+// Com `sid`, só roda se o quadro daquele setor estiver configurado.
+async function trelloSafe(ticketId, fn, sid) {
+  if (!(sid === undefined ? await trello.hasCredentials() : await trello.isReady(sid))) return;
   try {
     await fn();
   } catch (err) {
@@ -144,6 +148,7 @@ async function addSystemAction(ticketId, userId, body) {
 async function createTrelloCard(number) {
   const t = await getTicket(number);
   if (!t || t.trello_card_id) return;
+  const sid = t.sector_id;
   await trelloSafe(t.id, async () => {
     const card = await trello.createCard({
       status: t.status,
@@ -151,6 +156,7 @@ async function createTrelloCard(number) {
       assignee: assigneeOf(t),
       name: cardName(t),
       desc: cardDesc(t),
+      sid,
     });
     await db.all('UPDATE tickets SET trello_card_id = ?, trello_card_url = ?, trello_error = NULL WHERE id = ?', [
       card.id,
@@ -168,9 +174,12 @@ async function createTrelloCard(number) {
       await trello.addComment(card.id, commentText(a.user_name, a.type, a.internal, a.body, a.created_at));
     }
     const usernames = new Set([t.assignee_trello, ...t.followers.map((f) => f.trello_username)].filter(Boolean));
-    for (const u of usernames) await trello.addMemberToCard(card.id, u);
-  });
+    for (const u of usernames) await trello.addMemberToCard(card.id, u, sid);
+  }, sid);
 }
+
+// Agentes só acessam tickets do próprio setor; administradores acessam todos.
+const canAccess = (user, t) => user.role === 'admin' || Number(t.sector_id) === Number(user.sector_id);
 
 function commentText(userName, type, internal, body, createdAt) {
   const kind = type === 'sistema' ? '⚙️ Sistema' : internal ? '🔒 Nota interna' : '💬 Registro de atendimento';
@@ -190,6 +199,11 @@ async function createTicket(fields, files, user) {
   // Responsável e acompanhamento: o próprio usuário logado; só administradores escolhem outros.
   const isAdmin = user.role === 'admin';
   const assigneeId = isAdmin ? Number(fields.assignee_id) || null : user.id;
+  // Setor: o do agente; administradores escolhem.
+  let sectorId = Number(user.sector_id) || null;
+  if (isAdmin && Number(fields.sector_id)) sectorId = Number(fields.sector_id);
+  if (!sectorId) sectorId = ((await db.one('SELECT id FROM sectors ORDER BY sort, id')) || {}).id; // usuário sem setor
+  if (!sectorId || !(await db.one('SELECT id FROM sectors WHERE id = ?', [sectorId]))) throw fail(400, 'Setor inválido.');
   // Solicitante/contato vêm do cadastro do cliente quando não informados.
   const requesterName = String(fields.requester_name || '').trim() || client.contato || null;
   const requesterContact = String(fields.requester_contact || '').trim() || client.telefone || client.email || null;
@@ -198,8 +212,8 @@ async function createTicket(fields, files, user) {
   const ts = now();
   const ticket = await db.one(
     `INSERT INTO tickets (number, client_id, title, description, category, priority, status, channel, requester_name,
-                          requester_contact, assignee_id, created_by, created_at, updated_at, closed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                          requester_contact, assignee_id, created_by, created_at, updated_at, closed_at, sector_id, subcategory)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     [
       number,
       clientId,
@@ -216,6 +230,8 @@ async function createTicket(fields, files, user) {
       ts,
       ts,
       status === 'concluido' ? ts : null,
+      sectorId,
+      (fields.category && fields.subcategory) || null,
     ]
   );
   const action = await db.one(
@@ -272,8 +288,8 @@ async function addAction(number, { body, internal, status }, files, user) {
         await trello.addComment(t.trello_card_id, commentText(user.name, 'nota', internal, text || '(anexo)', ts) + names);
         await pushAttachments(t.trello_card_id, saved);
       }
-      if (moved) await trello.updateCard(t.trello_card_id, { status });
-    });
+      if (moved) await trello.updateCard(t.trello_card_id, { status, sid: t.sector_id });
+    }, t.sector_id);
   }
 }
 
@@ -303,7 +319,21 @@ async function updateTicket(number, fields, user) {
   }
   if (fields.priority && fields.priority !== t.priority && priorityByKey(fields.priority))
     set('priority', fields.priority, `Prioridade: ${priorityByKey(t.priority).label} → ${priorityByKey(fields.priority).label}`);
+  // Transferência de setor (só administradores): categoria/subcategoria do setor antigo deixam de valer.
+  let transferTo = null;
+  if (fields.sector_id !== undefined && Number(fields.sector_id) && Number(fields.sector_id) !== Number(t.sector_id)) {
+    if (user.role !== 'admin') throw fail(403, 'Apenas administradores podem transferir o ticket de setor.');
+    transferTo = await db.one('SELECT id, name FROM sectors WHERE id = ?', [Number(fields.sector_id)]);
+    if (!transferTo) throw fail(400, 'Setor inválido.');
+    set('sector_id', transferTo.id, `Transferido de setor: ${t.sector_name || '-'} → ${transferTo.name}`);
+    if (fields.category === undefined) fields.category = '';
+    if (fields.subcategory === undefined) fields.subcategory = '';
+  }
   if (fields.category !== undefined && (fields.category || null) !== t.category) set('category', fields.category || null, `Categoria: ${fields.category || '-'}`);
+  if (fields.subcategory !== undefined) {
+    const sub = (fields.category !== undefined ? fields.category : t.category) ? fields.subcategory || null : null;
+    if (sub !== (t.subcategory || null)) set('subcategory', sub, `Subcategoria: ${sub || '-'}`);
+  }
   let newAssignee = null;
   if (fields.assignee_id !== undefined && (Number(fields.assignee_id) || null) !== t.assignee_id) {
     if (user.role !== 'admin') throw fail(403, 'Apenas administradores podem trocar o responsável.');
@@ -320,18 +350,26 @@ async function updateTicket(number, fields, user) {
   }
   const moved = fields.status ? await changeStatus(t, fields.status, user) : false;
 
-  if (t.trello_card_id && (sets.length || moved)) {
-    const fresh = await getTicket(number);
+  const fresh = sets.length || moved ? await getTicket(number) : null;
+  if (transferTo && !t.trello_card_id) {
+    await createTrelloCard(number); // sem card ainda: cria direto no quadro do novo setor
+  } else if (t.trello_card_id && fresh) {
+    const sid = fresh.sector_id;
     await trelloSafe(t.id, async () => {
+      if (transferTo) {
+        await trello.moveCardToSector(t.trello_card_id, { status: fresh.status, labels: { priority: fresh.priority, assignee: assigneeOf(fresh) }, sid });
+      }
       await trello.updateCard(t.trello_card_id, {
         name: cardName(fresh),
         desc: cardDesc(fresh),
-        labels: { priority: fresh.priority, assignee: assigneeOf(fresh) },
-        status: moved ? fresh.status : undefined,
+        labels: transferTo ? undefined : { priority: fresh.priority, assignee: assigneeOf(fresh) },
+        status: moved && !transferTo ? fresh.status : undefined,
+        sid,
       });
-      if (newAssignee && newAssignee.trello_username) await trello.addMemberToCard(t.trello_card_id, newAssignee.trello_username);
+      if (transferTo) await trello.addComment(t.trello_card_id, commentText(user.name, 'sistema', true, `Ticket transferido para o setor ${transferTo.name}.`, now()));
+      if (newAssignee && newAssignee.trello_username) await trello.addMemberToCard(t.trello_card_id, newAssignee.trello_username, sid);
       if (descChanged) await trello.addComment(t.trello_card_id, commentText(user.name, 'sistema', true, 'Descrição do problema editada (ver descrição do card).', now()));
-    });
+    }, transferTo ? undefined : sid);
   }
 }
 
@@ -341,7 +379,7 @@ async function addFollower(number, userId) {
   const u = await db.one('SELECT id, name, trello_username FROM users WHERE id = ?', [Number(userId)]);
   if (!u) throw fail(400, 'Usuário inválido.');
   await db.all('INSERT INTO ticket_followers (ticket_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [t.id, u.id]);
-  if (t.trello_card_id && u.trello_username) await trelloSafe(t.id, () => trello.addMemberToCard(t.trello_card_id, u.trello_username));
+  if (t.trello_card_id && u.trello_username) await trelloSafe(t.id, () => trello.addMemberToCard(t.trello_card_id, u.trello_username, t.sector_id), t.sector_id);
 }
 
 async function removeFollower(number, userId) {
@@ -349,13 +387,16 @@ async function removeFollower(number, userId) {
   if (!t) throw fail(404, 'Ticket não encontrado.');
   const u = await db.one('SELECT id, trello_username FROM users WHERE id = ?', [Number(userId)]);
   await db.all('DELETE FROM ticket_followers WHERE ticket_id = ? AND user_id = ?', [t.id, Number(userId)]);
-  if (t.trello_card_id && u && u.trello_username) await trelloSafe(t.id, () => trello.removeMemberFromCard(t.trello_card_id, u.trello_username));
+  if (t.trello_card_id && u && u.trello_username) await trelloSafe(t.id, () => trello.removeMemberFromCard(t.trello_card_id, u.trello_username), t.sector_id);
 }
 
 // Traz para a plataforma os cards que foram arrastados de lista no Trello.
 async function syncFromTrello() {
-  if (!(await trello.isReady())) return { updated: 0 };
-  const statuses = await trello.cardStatuses();
+  if (!(await trello.hasCredentials())) return { updated: 0 };
+  const statuses = {};
+  for (const s of await db.all('SELECT id FROM sectors')) {
+    if (await trello.isReady(s.id)) Object.assign(statuses, await trello.cardStatuses(s.id));
+  }
   const tickets = await db.all('SELECT id, status, trello_card_id FROM tickets WHERE trello_card_id IS NOT NULL');
   let updated = 0;
   for (const t of tickets) {
@@ -374,25 +415,25 @@ async function syncFromTrello() {
 
 // Reaplica etiquetas (prioridade + técnico) e membro responsável em todos os cards existentes.
 async function relabelAllCards() {
-  if (!(await trello.isReady())) throw Object.assign(new Error('Trello não configurado.'), { status: 400 });
+  if (!(await trello.hasCredentials())) throw Object.assign(new Error('Trello não configurado.'), { status: 400 });
   const rows = await db.all(
-    `SELECT t.id, t.priority, t.trello_card_id, t.assignee_id, a.name AS assignee_name, a.trello_username AS assignee_trello
+    `SELECT t.id, t.priority, t.trello_card_id, t.sector_id, t.assignee_id, a.name AS assignee_name, a.trello_username AS assignee_trello
        FROM tickets t LEFT JOIN users a ON a.id = t.assignee_id WHERE t.trello_card_id IS NOT NULL`
   );
   let updated = 0;
   for (const t of rows) {
     await trelloSafe(t.id, async () => {
-      await trello.updateCard(t.trello_card_id, { labels: { priority: t.priority, assignee: assigneeOf(t) } });
-      if (t.assignee_trello) await trello.addMemberToCard(t.trello_card_id, t.assignee_trello);
+      await trello.updateCard(t.trello_card_id, { labels: { priority: t.priority, assignee: assigneeOf(t) }, sid: t.sector_id });
+      if (t.assignee_trello) await trello.addMemberToCard(t.trello_card_id, t.assignee_trello, t.sector_id);
       updated++;
-    });
+    }, t.sector_id);
   }
   return { updated, total: rows.length };
 }
 
 // Reenvia ao Trello anexos que ficaram no banco por falha temporária (card já existe).
 async function retryPendingAttachments() {
-  if (!(await trello.isReady())) return 0;
+  if (!(await trello.hasCredentials())) return 0;
   const rows = await db.all(
     `SELECT a.id, a.ticket_id, a.filename, a.mime, a.data, t.trello_card_id
        FROM attachments a JOIN tickets t ON t.id = a.ticket_id
@@ -411,6 +452,7 @@ async function retryPendingAttachments() {
 
 module.exports = {
   STATUSES,
+  canAccess,
   relabelAllCards,
   attachmentContent,
   purgeUploadedAttachments,
