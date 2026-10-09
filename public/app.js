@@ -341,7 +341,7 @@ window.addEventListener('hashchange', route);
 async function pageDashboard(main) {
   setNav('painel');
   const [stats, recent] = await Promise.all([api('GET', '/api/tickets/stats?' + withSector()), api('GET', '/api/tickets?' + withSector('open=1'))]);
-  const open = S.meta.statuses.filter((s) => s.key !== 'concluido').reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
+  const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
   main.innerHTML = `
     <div class="head"><h1>Painel <span class="muted small">· ${esc(viewSector() ? sectorName(viewSector()) : 'Todos os setores')}</span></h1><span class="muted">${new Date().toLocaleDateString('pt-BR', { dateStyle: 'full' })}</span></div>
     <div class="kpis">
@@ -378,7 +378,7 @@ function techMatrix(byAssignee) {
       <th style="text-align:center">Em aberto</th></tr></thead><tbody>
     ${people
       .map((p) => {
-        const open = S.meta.statuses.filter((s) => s.key !== 'concluido').reduce((n, s) => n + count(p.id, s.key), 0);
+        const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + count(p.id, s.key), 0);
         return `<tr><td><b>${esc(p.name)}</b></td>${S.meta.statuses.map((s) => cell(p.id, s.key)).join('')}
           <td style="text-align:center">${open ? `<a href="#/tickets?assignee=${p.id ?? 'none'}&open=1"><b>${open}</b></a>` : '<span class="muted">0</span>'}</td></tr>`;
       })
