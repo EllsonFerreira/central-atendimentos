@@ -66,6 +66,10 @@ Listas criadas no quadro, na ordem do fluxo:
 4. Encaminhados para Qualidade
 5. Encaminhados para Desenvolvimento
 6. Atendimentos concluídos
+7. Atendimentos externos concluídos (presenciais, separados dos concluídos por acesso remoto)
+
+Listas novas são criadas automaticamente nos quadros já configurados ao iniciar a aplicação. Renomear ou
+reordenar listas no Trello não afeta a integração; arquivar/excluir uma delas, sim.
 
 Se o Trello estiver fora do ar ou mal configurado, o ticket é salvo do mesmo jeito: o erro aparece no
 ticket e o botão **Enviar ao Trello** recria o card com todo o histórico.

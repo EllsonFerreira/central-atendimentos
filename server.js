@@ -11,7 +11,7 @@ const trello = require('./src/trello');
 const tickets = require('./src/tickets');
 const clients = require('./src/clients');
 const catalog = require('./src/catalog');
-const { STATUSES, PRIORITIES } = require('./src/constants');
+const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -277,7 +277,7 @@ app.get('/api/tickets', wrap(async (req, res) => {
   const sector = sectorScope(req);
   if (sector) where.push('t.sector_id = ?') && params.push(sector);
   if (status) where.push('t.status = ?') && params.push(status);
-  if (open === '1') where.push("t.status <> 'concluido'");
+  if (open === '1') where.push(`t.status NOT IN (${CLOSED_SQL})`);
   if (priority) where.push('t.priority = ?') && params.push(priority);
   if (assignee === 'me') where.push('t.assignee_id = ?') && params.push(req.user.id);
   else if (assignee === 'none') where.push('t.assignee_id IS NULL');
@@ -304,8 +304,8 @@ app.get('/api/tickets/stats', wrap(async (req, res) => {
   const sw = sector ? ' AND sector_id = ?' : '';
   const sp = sector ? [sector] : [];
   const rows = await db.all(`SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE 1 = 1${sw} GROUP BY status`, sp);
-  const mine = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id = ? AND status <> 'concluido'${sw}`, [req.user.id, ...sp]);
-  const unassigned = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id IS NULL AND status <> 'concluido'${sw}`, sp);
+  const mine = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id = ? AND status NOT IN (${CLOSED_SQL})${sw}`, [req.user.id, ...sp]);
+  const unassigned = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id IS NULL AND status NOT IN (${CLOSED_SQL})${sw}`, sp);
   const today = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE number LIKE ?${sw}`, [dayPrefix() + '%', ...sp]);
   const byAssignee = await db.all(
     `SELECT assignee_id, status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE 1 = 1${sw} GROUP BY assignee_id, status`,
@@ -493,6 +493,15 @@ db.init().then(() => {
       console.warn('[db] ATENÇÃO: sem DATABASE_URL em produção os dados ficam no disco local e podem ser perdidos.');
     }
   });
+  // Status novos ganham sua lista nos quadros já configurados (ex.: "Atendimentos externos concluídos").
+  db.all('SELECT id FROM sectors')
+    .then(async (sectors) => {
+      for (const s of sectors) {
+        const created = await trello.ensureLists(s.id);
+        if (created.length) console.log(`[trello] setor ${s.id}: lista(s) criada(s): ${created.join(', ')}`);
+      }
+    })
+    .catch((e) => console.error('[trello] listas:', e.message));
   // Anexos que já estão no Trello não ocupam mais espaço no banco.
   tickets
     .purgeUploadedAttachments()
