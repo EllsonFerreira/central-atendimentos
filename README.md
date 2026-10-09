@@ -62,11 +62,11 @@ Listas criadas no quadro, na ordem do fluxo:
 
 1. Atendimentos em análise
 2. Atendimentos pendentes de análise da gestão
-3. Aguardando abertura de atendimento externo
+3. Aguardando visita técnica
 4. Encaminhados para Qualidade
 5. Encaminhados para Desenvolvimento
 6. Atendimentos concluídos
-7. Atendimentos externos concluídos (presenciais, separados dos concluídos por acesso remoto)
+7. Visita técnica concluída (presenciais, separados dos concluídos por acesso remoto)
 
 Listas novas são criadas automaticamente nos quadros já configurados ao iniciar a aplicação. Renomear ou
 reordenar listas no Trello não afeta a integração; arquivar/excluir uma delas, sim.

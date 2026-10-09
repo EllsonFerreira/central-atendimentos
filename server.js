@@ -499,6 +499,8 @@ db.init().then(() => {
       for (const s of sectors) {
         const created = await trello.ensureLists(s.id);
         if (created.length) console.log(`[trello] setor ${s.id}: lista(s) criada(s): ${created.join(', ')}`);
+        const renamed = await trello.renameLegacyLists(s.id);
+        if (renamed.length) console.log(`[trello] setor ${s.id}: lista(s) renomeada(s): ${renamed.join('; ')}`);
       }
     })
     .catch((e) => console.error('[trello] listas:', e.message));
