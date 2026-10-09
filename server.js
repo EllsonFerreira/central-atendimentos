@@ -259,9 +259,9 @@ app.get('/api/tickets', wrap(async (req, res) => {
   else if (assignee) where.push('t.assignee_id = ?') && params.push(Number(assignee));
   if (client) where.push('t.client_id = ?') && params.push(Number(client));
   if (q) {
-    where.push('(t.number LIKE ? OR LOWER(t.title) LIKE ? OR LOWER(c.nome_fantasia) LIKE ? OR LOWER(t.requester_name) LIKE ?)');
+    where.push('(t.number LIKE ? OR LOWER(t.title) LIKE ? OR LOWER(c.nome_fantasia) LIKE ? OR LOWER(t.requester_name) LIKE ? OR LOWER(t.session_id) LIKE ?)');
     const like = `%${String(q).toLowerCase()}%`;
-    params.push(like, like, like, like);
+    params.push(like, like, like, like, like);
   }
   const rows = await db.all(
     `SELECT t.id, t.number, t.title, t.status, t.priority, t.category, t.subcategory, t.created_at, t.updated_at, t.trello_card_url,
@@ -367,13 +367,13 @@ app.get('/api/export.csv', wrap(async (req, res) => {
   const sector = sectorScope(req);
   const rows = await db.all(
     `SELECT t.number, s.name AS setor, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.subcategory, t.channel,
-            t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
+            t.session_id, t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
        LEFT JOIN sectors s ON s.id = t.sector_id
       ${sector ? 'WHERE t.sector_id = ?' : ''} ORDER BY t.number`,
     sector ? [sector] : []
   );
-  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
+  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const date = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: process.env.APP_TZ || 'America/Sao_Paulo' }) : '');
   const label = (list, k) => (list.find((x) => x.key === k) || { label: k }).label;
