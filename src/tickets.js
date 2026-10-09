@@ -23,6 +23,37 @@ async function nextTicketNumber() {
   return day + String(row.seq).padStart(4, '0');
 }
 
+// ---------- reserva do número ao abrir a tela de novo ticket ----------
+// O número sai do contador na hora (atômico), fica preso a quem abriu a tela e é usado ao salvar.
+// Se a abertura for cancelada, a reserva é descartada e o número simplesmente não é reutilizado.
+const RESERVATION_HOURS = 24;
+
+async function reserveTicketNumber(user) {
+  const limit = new Date(Date.now() - RESERVATION_HOURS * 3600000).toISOString();
+  await db.all('DELETE FROM ticket_reservations WHERE created_at < ?', [limit]);
+  const number = await nextTicketNumber();
+  await db.all('INSERT INTO ticket_reservations (number, user_id, created_at) VALUES (?, ?, ?)', [number, user.id, now()]);
+  return number;
+}
+
+async function releaseTicketNumber(number, user) {
+  await db.all('DELETE FROM ticket_reservations WHERE number = ? AND user_id = ?', [String(number || ''), user.id]);
+}
+
+// Consome a reserva do usuário (se ainda válida); senão, gera o próximo número.
+async function takeTicketNumber(reserved, user) {
+  if (reserved) {
+    const limit = new Date(Date.now() - RESERVATION_HOURS * 3600000).toISOString();
+    const row = await db.one('DELETE FROM ticket_reservations WHERE number = ? AND user_id = ? AND created_at >= ? RETURNING number', [
+      String(reserved),
+      user.id,
+      limit,
+    ]);
+    if (row) return row.number;
+  }
+  return nextTicketNumber();
+}
+
 async function getTicket(number) {
   const t = await db.one(
     `SELECT t.*, c.nome_fantasia, c.razao_social, c.cnpj, c.contato AS client_contato, c.telefone AS client_telefone,
@@ -230,7 +261,7 @@ async function createTicket(fields, files, user) {
   const requesterName = String(fields.requester_name || '').trim() || client.contato || null;
   const requesterContact = String(fields.requester_contact || '').trim() || client.telefone || client.email || null;
 
-  const number = await nextTicketNumber();
+  const number = await takeTicketNumber(fields.reserved_number, user);
   const ts = now();
   const ticket = await db.one(
     `INSERT INTO tickets (number, client_id, title, description, category, priority, status, channel, requester_name,
@@ -480,6 +511,8 @@ async function retryPendingAttachments() {
 
 module.exports = {
   STATUSES,
+  reserveTicketNumber,
+  releaseTicketNumber,
   canAccess,
   relabelAllCards,
   attachmentContent,
