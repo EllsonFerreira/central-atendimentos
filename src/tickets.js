@@ -509,8 +509,55 @@ async function retryPendingAttachments() {
   return sent;
 }
 
+// ---------- encerramento em lote (administração) ----------
+// Lista tickets em aberto dos status escolhidos, sem movimentação há `days` dias (opcional).
+async function bulkPreview({ sector, statuses, days, assignee }) {
+  const allowed = (statuses || []).filter((s) => statusByKey(s) && !isClosed(s));
+  if (!allowed.length) throw fail(400, 'Escolha ao menos um status.');
+  const where = [`t.status IN (${allowed.map(() => '?').join(', ')})`];
+  const params = [...allowed];
+  if (sector) where.push('t.sector_id = ?') && params.push(Number(sector));
+  if (assignee === 'none') where.push('t.assignee_id IS NULL');
+  else if (assignee) where.push('t.assignee_id = ?') && params.push(Number(assignee));
+  if (Number(days) > 0) where.push('t.updated_at < ?') && params.push(new Date(Date.now() - Number(days) * 86400000).toISOString());
+  return db.all(
+    `SELECT t.number, t.title, t.status, t.sector_id, t.created_at, t.updated_at, c.nome_fantasia, a.name AS assignee_name
+       FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
+      WHERE ${where.join(' AND ')} ORDER BY t.updated_at LIMIT 2000`,
+    params
+  );
+}
+
+// Encerra os tickets informados com o status de conclusão escolhido, registrando o motivo.
+async function bulkClose(numbers, target, reason, user) {
+  if (!isClosed(target)) throw fail(400, 'Escolha um status de conclusão.');
+  reason = String(reason || '').trim().slice(0, 500);
+  if (!reason) throw fail(400, 'Informe o motivo do encerramento.');
+  const list = [...new Set((numbers || []).map(String))].slice(0, 50);
+  const result = { closed: [], skipped: [] };
+  for (const number of list) {
+    const t = await db.one('SELECT id, status, sector_id, trello_card_id FROM tickets WHERE number = ?', [number]);
+    if (!t || isClosed(t.status)) {
+      result.skipped.push(number);
+      continue;
+    }
+    await changeStatus(t, target, user);
+    await addSystemAction(t.id, user.id, `Encerrado em lote por ${user.name}: ${reason}`);
+    if (t.trello_card_id) {
+      await trelloSafe(t.id, async () => {
+        await trello.updateCard(t.trello_card_id, { status: target, sid: t.sector_id });
+        await trello.addComment(t.trello_card_id, commentText(user.name, 'sistema', true, `Encerrado em lote: ${reason}`, now()));
+      }, t.sector_id);
+    }
+    result.closed.push(number);
+  }
+  return result;
+}
+
 module.exports = {
   STATUSES,
+  bulkPreview,
+  bulkClose,
   reserveTicketNumber,
   releaseTicketNumber,
   canAccess,

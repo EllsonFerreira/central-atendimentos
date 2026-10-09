@@ -26,7 +26,14 @@ async function api(method, path, body) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
-  const res = await fetch(BASE + path, { method, headers, body: payload });
+  // Trello limita ~100 chamadas/10 s por token: em 429 espera e tenta de novo (até 5 vezes).
+  let res;
+  for (let attempt = 1; ; attempt++) {
+    res = await fetch(BASE + path, { method, headers, body: payload });
+    if (res.status !== 429 || attempt >= 5) break;
+    const wait = Number(res.headers && res.headers.get && res.headers.get('retry-after')) * 1000 || 1500 * attempt;
+    await new Promise((r) => setTimeout(r, wait));
+  }
   const text = await res.text();
   if (!res.ok) throw new Error(`Trello ${method} ${path.split('?')[0]} → ${res.status}: ${text.slice(0, 200)}`);
   try {
