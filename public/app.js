@@ -78,10 +78,13 @@ function subcategoryOpts(sid, category, sel) {
   return opts(namesWith(cat ? cat.subs.map((s) => s.name) : [], sel).map((n) => [n, n]), sel, '—');
 }
 // Liga os selects Categoria → Subcategoria (e Setor → Categoria, quando houver).
-function bindCategorySelects(form, getSector, currentSub = '') {
+// `requireSub`: subcategoria obrigatória quando a categoria tem subcategorias (abertura do ticket).
+function bindCategorySelects(form, getSector, currentSub = '', requireSub = false) {
   const refreshSubs = (sel = '') => {
     form.subcategory.innerHTML = subcategoryOpts(getSector(), form.category.value, sel);
-    form.subcategory.closest('.field').hidden = form.subcategory.options.length <= 1; // só "—": sem subcategorias
+    const none = form.subcategory.options.length <= 1; // só "—": sem subcategorias
+    form.subcategory.closest('.field').hidden = none;
+    form.subcategory.required = requireSub && !none;
   };
   form.category.addEventListener('change', () => refreshSubs());
   refreshSubs(currentSub);
@@ -268,7 +271,7 @@ function renderShell() {
       </aside>
       <div class="main">
         <header class="top">
-          <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, título, cliente ou solicitante…"></form>
+          <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, ID sessão, título, cliente ou solicitante…"></form>
           <span class="grow"></span>
           <a class="btn" href="#/novo">+ Novo ticket</a>
         </header>
@@ -538,9 +541,11 @@ async function pageNewTicket(main) {
               <input type="hidden" name="client_id"><div class="ac-list" hidden></div></div>
             <button type="button" class="btn ghost" id="newClient">+ Cliente</button></div>
           <div id="clientInfo" class="client-info muted small"></div></div>
-        <div class="field"><label>Título do problema *</label><input name="title" required maxlength="200" placeholder="Ex.: Erro ao emitir NF-e no módulo fiscal"></div>
+        <div class="field"><label>ID sessão (LogMeIn) *</label><input name="session_id" required maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
+        <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
         <div class="field"><label>Descrição completa do problema *</label>
           <textarea name="description" required rows="10" placeholder="Descreva o problema, passos para reproduzir, mensagens de erro, o que já foi testado… Cole prints com Ctrl+V."></textarea></div>
+        <label>Anexos <span class="muted">(opcional)</span></label>
         ${pickerHtml}
       </div>
       <div class="card pad">
@@ -549,11 +554,11 @@ async function pageNewTicket(main) {
             ? `<div class="field"><label>Setor</label><select name="sector_id">${sectorOpts(sectorId)}</select></div>`
             : `<div class="field"><label>Setor</label><input value="${esc(sectorName(sectorId))}" disabled></div>`
         }
-        <div class="row"><div class="field"><label>Canal</label><select name="channel">${channelOpts('')}</select></div>
-          <div class="field"><label>Prioridade</label><select name="priority">${prioOpts('media')}</select></div></div>
-        <div class="row"><div class="field"><label>Categoria</label><select name="category">${categoryOpts(sectorId, '')}</select></div>
-          <div class="field"><label>Subcategoria</label><select name="subcategory"></select></div></div>
-        <div class="field"><label>Status inicial</label><select name="status">${statusOpts('em_analise')}</select></div>
+        <div class="row"><div class="field"><label>Canal *</label><select name="channel" required>${channelOpts('')}</select></div>
+          <div class="field"><label>Prioridade *</label><select name="priority" required>${prioOpts('media')}</select></div></div>
+        <div class="row"><div class="field"><label>Categoria *</label><select name="category" required>${categoryOpts(sectorId, '')}</select></div>
+          <div class="field"><label>Subcategoria *</label><select name="subcategory"></select></div></div>
+        <div class="field"><label>Status inicial *</label><select name="status" required>${statusOpts('em_analise')}</select></div>
         <div id="peopleBox"></div>
         <div class="actions"><a class="btn ghost" href="#/tickets">Cancelar</a><button class="btn" type="submit">Abrir ticket</button></div>
       </div>
@@ -562,7 +567,7 @@ async function pageNewTicket(main) {
   const currentSector = () => (admin ? form.sector_id.value : sectorId);
   const people = () => {
     $('#peopleBox').innerHTML = admin
-      ? `<div class="field"><label>Responsável</label><select name="assignee_id">${userOpts(S.me.id, 'Sem responsável', currentSector())}</select></div>
+      ? `<div class="field"><label>Responsável *</label><select name="assignee_id" required>${userOpts(S.me.id, 'Selecione…', currentSector())}</select></div>
         <div class="field"><label>Acompanhamento</label>
           <div class="followers-box">${sectorUsers(currentSector())
             .map((u) => `<label class="check"><input type="checkbox" name="followers" value="${u.id}" ${u.id === S.me.id ? 'checked' : ''}> ${esc(u.name)} ${trelloTag(u)}</label>`)
@@ -572,7 +577,7 @@ async function pageNewTicket(main) {
           <div class="muted small" style="margin-top:4px">Definido pelo seu login. Só administradores podem alterar.</div></div>`;
   };
   people();
-  const cats = bindCategorySelects(form, currentSector);
+  const cats = bindCategorySelects(form, currentSector, '', true);
   if (admin)
     form.sector_id.onchange = () => {
       cats.sectorChanged();
@@ -641,7 +646,7 @@ async function pageTicket(main, number) {
       <div>
         <div class="num mono">#${t.number}</div>
         <h1>${esc(t.title)}</h1>
-        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span> ${esc(t.nome_fantasia)} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
+        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span> ${esc(t.nome_fantasia)}${t.session_id ? ` · Sessão LogMeIn <b class="mono">${esc(t.session_id)}</b>` : ''} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
       </div>
       <div style="text-align:right">
         <div style="margin-bottom:8px">${badge(t.status)} ${prio(t.priority)}</div>
@@ -668,6 +673,7 @@ async function pageTicket(main, number) {
         <form class="card pad" id="propForm">
           <h3>Propriedades</h3>
           <div class="field"><label>Título</label><input name="title" value="${esc(t.title)}"></div>
+          <div class="field"><label>ID sessão (LogMeIn)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>
           ${
             admin
               ? `<div class="field"><label>Setor <span class="muted">(transferir)</span></label><select name="sector_id">${sectorOpts(t.sector_id)}</select></div>`
