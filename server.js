@@ -326,9 +326,20 @@ function dayPrefix() {
     .replace(/-/g, '');
 }
 
+// Reserva o próximo número ao abrir a tela de novo ticket (aparece no formulário).
+app.post('/api/tickets/reserve', wrap(async (req, res) => {
+  res.json({ number: await tickets.reserveTicketNumber(req.user) });
+}));
+
+// Descarta a reserva (abertura cancelada / saiu da tela). O número não é reutilizado.
+app.post('/api/tickets/reserve/release', wrap(async (req, res) => {
+  await tickets.releaseTicketNumber(req.body && req.body.number, req.user);
+  res.json({ ok: true });
+}));
+
 app.post('/api/tickets', upload.array('files'), wrap(async (req, res) => {
   const number = await tickets.createTicket(req.body, fixNames(req.files), req.user);
-  res.json({ number });
+  res.json({ number, reserved: String(req.body.reserved_number || '') === number });
 }));
 
 app.get('/api/tickets/:number', wrap(async (req, res) => {
