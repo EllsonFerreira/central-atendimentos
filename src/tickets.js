@@ -1,6 +1,7 @@
 // Regras de negócio dos tickets + espelhamento no Trello.
 const db = require('./db');
 const trello = require('./trello');
+const catalog = require('./catalog');
 const { STATUSES, statusByKey, priorityByKey } = require('./constants');
 
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
@@ -63,7 +64,7 @@ function cardDesc(t) {
     `**Cliente (nome fantasia):** ${t.nome_fantasia}`,
     t.razao_social || t.cnpj ? `**Razão social / CNPJ:** ${t.razao_social || '-'} / ${t.cnpj || '-'}` : null,
     `**Solicitante:** ${t.requester_name || '-'}${t.requester_contact ? ` (${t.requester_contact})` : ''}`,
-    `**Setor:** ${t.sector_name || '-'}  |  **Canal:** ${t.channel || '-'}`,
+    `**Setor:** ${t.sector_name || '-'}  |  **Canal:** ${t.channel || '-'}  |  **ID sessão (LogMeIn):** ${t.session_id || '-'}`,
     `**Categoria:** ${t.category || '-'}${t.subcategory ? ` › ${t.subcategory}` : ''}  |  **Prioridade:** ${priorityByKey(t.priority)?.label || t.priority}`,
     `**Responsável:** ${t.assignee_name || 'Não atribuído'}`,
     `**Aberto em:** ${fmtDate(t.created_at)} por ${t.created_by_name || '-'}`,
@@ -186,24 +187,45 @@ function commentText(userName, type, internal, body, createdAt) {
   return `${kind} — ${userName || 'Sistema'} em ${fmtDate(createdAt)}\n\n${body}`;
 }
 
+// Título é opcional: sem ele, usa categoria › subcategoria ou o começo da descrição.
+function autoTitle(category, subcategory, description) {
+  if (category) return subcategory ? `${category} › ${subcategory}` : category;
+  const first = description.split(/\r?\n/).find((l) => l.trim()) || description;
+  return first.trim().length > 80 ? first.trim().slice(0, 77) + '…' : first.trim();
+}
+
 async function createTicket(fields, files, user) {
-  const title = String(fields.title || '').trim();
   const description = String(fields.description || '').trim();
   const clientId = Number(fields.client_id);
-  if (!title) throw fail(400, 'Informe o título do problema.');
+  const sessionId = String(fields.session_id || '').trim().slice(0, 100);
+  const channel = String(fields.channel || '').trim();
+  const category = String(fields.category || '').trim();
+  const subcategory = String(fields.subcategory || '').trim();
+  if (!clientId) throw fail(400, 'Selecione o cliente.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
-  const client = clientId && (await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]));
+  if (!sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
+  const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
   if (!client) throw fail(400, 'Selecione um cliente válido.');
-  const status = statusByKey(fields.status) ? fields.status : 'em_analise';
-  const priority = priorityByKey(fields.priority) ? fields.priority : 'media';
+  if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status inicial.');
+  if (!priorityByKey(fields.priority)) throw fail(400, 'Selecione a prioridade.');
+  const status = fields.status;
+  const priority = fields.priority;
   // Responsável e acompanhamento: o próprio usuário logado; só administradores escolhem outros.
   const isAdmin = user.role === 'admin';
   const assigneeId = isAdmin ? Number(fields.assignee_id) || null : user.id;
+  if (!assigneeId) throw fail(400, 'Selecione o responsável.');
   // Setor: o do agente; administradores escolhem.
   let sectorId = Number(user.sector_id) || null;
   if (isAdmin && Number(fields.sector_id)) sectorId = Number(fields.sector_id);
   if (!sectorId) sectorId = ((await db.one('SELECT id FROM sectors ORDER BY sort, id')) || {}).id; // usuário sem setor
   if (!sectorId || !(await db.one('SELECT id FROM sectors WHERE id = ?', [sectorId]))) throw fail(400, 'Setor inválido.');
+  // Canal, categoria e subcategoria: obrigatórios e do cadastro (subcategoria só quando a categoria tem).
+  const cat = await catalog.list();
+  if (!cat.channels.some((c) => c.name === channel)) throw fail(400, 'Selecione o canal de atendimento.');
+  const catItem = cat.categories.find((c) => c.sector_id === sectorId && c.name === category);
+  if (!catItem) throw fail(400, 'Selecione a categoria.');
+  if (catItem.subs.length && !catItem.subs.some((s) => s.name === subcategory)) throw fail(400, 'Selecione a subcategoria.');
+  const title = String(fields.title || '').trim().slice(0, 200) || autoTitle(category, catItem.subs.length ? subcategory : '', description);
   // Solicitante/contato vêm do cadastro do cliente quando não informados.
   const requesterName = String(fields.requester_name || '').trim() || client.contato || null;
   const requesterContact = String(fields.requester_contact || '').trim() || client.telefone || client.email || null;
@@ -212,17 +234,17 @@ async function createTicket(fields, files, user) {
   const ts = now();
   const ticket = await db.one(
     `INSERT INTO tickets (number, client_id, title, description, category, priority, status, channel, requester_name,
-                          requester_contact, assignee_id, created_by, created_at, updated_at, closed_at, sector_id, subcategory)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                          requester_contact, assignee_id, created_by, created_at, updated_at, closed_at, sector_id, subcategory, session_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     [
       number,
       clientId,
       title,
       description,
-      fields.category || null,
+      category,
       priority,
       status,
-      fields.channel || null,
+      channel,
       requesterName,
       requesterContact,
       assigneeId,
@@ -231,7 +253,8 @@ async function createTicket(fields, files, user) {
       ts,
       status === 'concluido' ? ts : null,
       sectorId,
-      (fields.category && fields.subcategory) || null,
+      catItem.subs.length ? subcategory : null,
+      sessionId,
     ]
   );
   const action = await db.one(
@@ -306,6 +329,11 @@ async function updateTicket(number, fields, user) {
   };
 
   if (fields.title !== undefined && fields.title.trim() && fields.title.trim() !== t.title) set('title', fields.title.trim(), `Título alterado para "${fields.title.trim()}"`);
+  if (fields.session_id !== undefined) {
+    const sid = String(fields.session_id).trim().slice(0, 100);
+    if (!sid && t.session_id) throw fail(400, 'O ID da sessão (LogMeIn) não pode ficar vazio.');
+    if (sid && sid !== (t.session_id || '')) set('session_id', sid, `ID sessão (LogMeIn): ${t.session_id || '-'} → ${sid}`);
+  }
   let descChanged = false;
   if (fields.description !== undefined) {
     const desc = String(fields.description).trim();

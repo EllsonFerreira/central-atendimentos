@@ -162,6 +162,7 @@ async function init() {
   await driver.exec(SCHEMA);
   await addColumn('tickets', 'sector_id', 'INTEGER');
   await addColumn('tickets', 'subcategory', 'TEXT');
+  await addColumn('tickets', 'session_id', 'TEXT'); // ID da sessão de acesso remoto (LogMeIn)
   await addColumn('users', 'sector_id', 'INTEGER');
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
