@@ -2,13 +2,20 @@
 const STATUSES = [
   { key: 'em_analise', label: 'Em análise', trello: 'Atendimentos em análise', color: '#2563eb' },
   { key: 'pendente', label: 'Pendente (análise da gestão)', trello: 'Atendimentos pendentes de análise da gestão', color: '#d97706' },
-  { key: 'aguardando_externo', label: 'Aguardando atend. externo', trello: 'Aguardando abertura de atendimento externo', color: '#7c3aed' },
+  { key: 'aguardando_externo', label: 'Aguardando visita técnica', trello: 'Aguardando visita técnica', color: '#7c3aed' },
   { key: 'qualidade', label: 'Encaminhado p/ Qualidade', trello: 'Encaminhados para Qualidade', color: '#0891b2' },
   { key: 'desenvolvimento', label: 'Encaminhado p/ Desenvolvimento', trello: 'Encaminhados para Desenvolvimento', color: '#db2777' },
   { key: 'concluido', label: 'Concluído', trello: 'Atendimentos concluídos', color: '#16a34a', closed: true },
   // Concluído presencialmente (separado dos concluídos por acesso remoto).
-  { key: 'externo_concluido', label: 'Atend. externo concluído', trello: 'Atendimentos externos concluídos', color: '#0f766e', closed: true },
+  { key: 'externo_concluido', label: 'Visita técnica concluída', trello: 'Visita técnica concluída', color: '#0f766e', closed: true },
 ];
+
+// Nomes antigos das listas no Trello: ao iniciar, listas que ainda têm esses nomes são renomeadas
+// para o nome atual (listas renomeadas à mão no Trello não são tocadas).
+const LEGACY_TRELLO_NAMES = {
+  aguardando_externo: ['Aguardando abertura de atendimento externo'],
+  externo_concluido: ['Atendimentos externos concluídos'],
+};
 
 // Status que encerram o ticket (gravam a data de conclusão e não contam como "em aberto").
 const isClosed = (k) => !!(STATUSES.find((s) => s.key === k) || {}).closed;
@@ -34,4 +41,4 @@ const priorityByKey = (k) => PRIORITIES.find((p) => p.key === k);
 const CATEGORIES = [];
 const CHANNELS = [];
 
-module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL };
+module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL, LEGACY_TRELLO_NAMES };

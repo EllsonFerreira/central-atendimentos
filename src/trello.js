@@ -1,7 +1,7 @@
 // Cliente da API REST do Trello (funciona no plano gratuito).
 // Credenciais: TRELLO_KEY/TRELLO_TOKEN no ambiente ou salvas pela tela de Configurações.
 const db = require('./db');
-const { STATUSES, PRIORITIES, TECH_LABEL_COLORS } = require('./constants');
+const { STATUSES, PRIORITIES, TECH_LABEL_COLORS, LEGACY_TRELLO_NAMES } = require('./constants');
 
 const BASE = 'https://api.trello.com/1';
 const memberCache = new Map();
@@ -100,6 +100,24 @@ async function ensureLists(sid) {
     await db.setSetting(sk(`trello_list_${s.key}`, sid), list.id);
   }
   return created;
+}
+
+// Renomeia no Trello as listas ligadas que ainda estão com um nome antigo do status.
+async function renameLegacyLists(sid) {
+  const board = await boardId(sid);
+  if (!board || !(await hasCredentials())) return [];
+  const lists = await api('GET', `/boards/${board}/lists?filter=open`);
+  const renamed = [];
+  for (const s of STATUSES) {
+    const old = (LEGACY_TRELLO_NAMES[s.key] || []).map(normalize);
+    const id = await listIdFor(s.key, sid);
+    const list = lists.find((l) => l.id === id);
+    if (list && old.includes(normalize(list.name))) {
+      await api('PUT', `/lists/${list.id}`, { name: s.trello });
+      renamed.push(`${list.name} → ${s.trello}`);
+    }
+  }
+  return renamed;
 }
 
 // Situação do quadro de um setor (tela de Configurações).
@@ -233,6 +251,7 @@ module.exports = {
   hasCredentials,
   setupBoard,
   ensureLists,
+  renameLegacyLists,
   boardInfo,
   createCard,
   updateCard,
