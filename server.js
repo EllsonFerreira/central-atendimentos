@@ -28,7 +28,7 @@ const now = () => new Date().toISOString();
 // ---------- autenticação ----------
 async function requireAuth(req, res, next) {
   const uid = auth.readSession(req);
-  const user = uid && (await db.one('SELECT id, name, email, role, trello_username, active, sector_id FROM users WHERE id = ?', [uid]));
+  const user = uid && (await db.one('SELECT id, name, username, email, role, trello_username, active, sector_id FROM users WHERE id = ?', [uid]));
   if (!user || !user.active) return res.status(401).json({ error: 'Não autenticado.' });
   req.user = user;
   next();
@@ -43,6 +43,19 @@ async function ticketFor(req) {
   const t = await tickets.getTicket(req.params.number);
   if (!t || !tickets.canAccess(req.user, t)) throw fail(404, 'Ticket não encontrado.');
   return t;
+}
+
+// Usuário de login: 3 a 30 caracteres (letras, números, ponto, hífen, sublinhado).
+function validUsername(raw) {
+  const u = db.normalizeUsername(raw);
+  if (u.length < 3 || u !== String(raw || '').trim().toLowerCase()) {
+    throw fail(400, 'Usuário inválido: use de 3 a 30 caracteres, só letras sem acento, números, ponto, hífen ou sublinhado.');
+  }
+  return u;
+}
+
+async function usernameFree(username, exceptId = 0) {
+  if (await db.one('SELECT id FROM users WHERE username = ? AND id <> ?', [username, exceptId])) throw fail(400, `O usuário "${username}" já está em uso.`);
 }
 
 const loginAttempts = new Map();
@@ -61,25 +74,27 @@ app.post('/api/setup', wrap(async (req, res) => {
   const row = await db.one('SELECT CAST(COUNT(*) AS INTEGER) AS n FROM users');
   if (row.n > 0) throw fail(400, 'A plataforma já foi configurada.');
   const { name, email, password } = req.body;
-  if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, e-mail e uma senha de no mínimo 8 caracteres.');
+  if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, usuário, e-mail e uma senha de no mínimo 8 caracteres.');
+  const username = validUsername(req.body.username);
   const first = await db.one('SELECT id FROM sectors ORDER BY sort, id');
   const u = await db.one(
-    `INSERT INTO users (name, email, password_hash, role, sector_id, created_at) VALUES (?, ?, ?, 'admin', ?, ?) RETURNING id`,
-    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), first ? first.id : null, now()]
+    `INSERT INTO users (name, username, email, password_hash, role, sector_id, created_at) VALUES (?, ?, ?, ?, 'admin', ?, ?) RETURNING id`,
+    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), first ? first.id : null, now()]
   );
   auth.setSession(res, u.id);
   res.json({ ok: true });
 }));
 
+// Login pelo USUÁRIO (não pelo e-mail).
 app.post('/api/login', wrap(async (req, res) => {
   const entry = checkRate(req.ip);
-  const { email, password } = req.body;
-  const u = await db.one('SELECT id, password_hash, active FROM users WHERE email = ?', [String(email || '').trim().toLowerCase()]);
+  const { username, password } = req.body;
+  const u = await db.one('SELECT id, password_hash, active FROM users WHERE username = ?', [db.normalizeUsername(username)]);
   if (!u || !u.active || !auth.verifyPassword(String(password || ''), u.password_hash)) {
     entry.count++;
     if (entry.count >= 8) Object.assign(entry, { count: 0, until: Date.now() + 5 * 60000 });
     loginAttempts.set(req.ip, entry);
-    throw fail(401, 'E-mail ou senha inválidos.');
+    throw fail(401, 'Usuário ou senha inválidos.');
   }
   loginAttempts.delete(req.ip);
   auth.setSession(res, u.id);
@@ -141,7 +156,7 @@ app.put('/api/sectors/:id', requireAdmin, wrap(async (req, res) => {
 
 // ---------- usuários ----------
 app.get('/api/users', wrap(async (req, res) => {
-  res.json(await db.all('SELECT id, name, email, role, trello_username, active, sector_id FROM users ORDER BY name'));
+  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id FROM users ORDER BY name'));
 }));
 
 async function validSector(id) {
@@ -151,13 +166,15 @@ async function validSector(id) {
 
 app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   const { name, email, password, role, trello_username, sector_id } = req.body;
-  if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, e-mail e senha (mín. 8 caracteres).');
+  if (!name || !email || !password || password.length < 8) throw fail(400, 'Preencha nome, usuário, e-mail e senha (mín. 8 caracteres).');
+  const username = validUsername(req.body.username);
+  await usernameFree(username);
   if (await db.one('SELECT id FROM users WHERE email = ?', [email.trim().toLowerCase()])) throw fail(400, 'E-mail já cadastrado.');
   const sid = await validSector(sector_id);
   if (trello_username) await validateTrelloUser(trello_username);
   await db.all(
-    'INSERT INTO users (name, email, password_hash, role, trello_username, sector_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [name.trim(), email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, now()]
+    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, now()]
   );
   res.json({ ok: true });
 }));
@@ -173,6 +190,14 @@ app.put('/api/users/:id', wrap(async (req, res) => {
   const canAdmin = req.user.role === 'admin' && !isSelf;
   // Setor: administradores definem o de qualquer pessoa (inclusive o próprio, que é só o padrão de visão).
   const sid = req.user.role === 'admin' && sector_id !== undefined ? await validSector(sector_id) : u.sector_id;
+  // Usuário de login: só administradores alteram.
+  if (req.user.role === 'admin' && req.body.username !== undefined) {
+    const username = validUsername(req.body.username);
+    if (username !== u.username) {
+      await usernameFree(username, id);
+      await db.all('UPDATE users SET username = ? WHERE id = ?', [username, id]);
+    }
+  }
   await db.all('UPDATE users SET name = ?, trello_username = ?, role = ?, active = ?, sector_id = ? WHERE id = ?', [
     (name || u.name).trim(),
     trello_username !== undefined ? cleanTrello(trello_username) : u.trello_username,
