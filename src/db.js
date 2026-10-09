@@ -164,6 +164,7 @@ async function init() {
   await addColumn('tickets', 'subcategory', 'TEXT');
   await addColumn('tickets', 'session_id', 'TEXT'); // ID da sessão de acesso remoto (LogMeIn)
   await addColumn('users', 'sector_id', 'INTEGER');
+  await addColumn('users', 'username', 'TEXT'); // login (o e-mail continua no cadastro)
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
     for (const [i, name] of DEFAULT_SECTORS.entries()) await all('INSERT INTO sectors (name, sort, created_at) VALUES (?, ?, ?)', [name, i, ts]);
@@ -183,6 +184,27 @@ async function init() {
   await all('UPDATE tickets SET sector_id = ? WHERE sector_id IS NULL', [first.id]);
   await all('UPDATE users SET sector_id = ? WHERE sector_id IS NULL', [first.id]);
   await driver.exec('CREATE INDEX IF NOT EXISTS idx_tickets_sector ON tickets(sector_id)');
+  // Usuários antigos (sem login): usuário = parte do e-mail antes do @ (com sufixo se repetir).
+  const taken = new Set((await all('SELECT username FROM users WHERE username IS NOT NULL')).map((u) => u.username));
+  for (const u of await all('SELECT id, email FROM users WHERE username IS NULL ORDER BY id')) {
+    const base = normalizeUsername(String(u.email).split('@')[0]) || `usuario${u.id}`;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
+    taken.add(name);
+    await all('UPDATE users SET username = ? WHERE id = ?', [name, u.id]);
+  }
+  await driver.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)');
+}
+
+// Usuário de login: minúsculas, sem acento; letras, números, ponto, hífen e sublinhado.
+function normalizeUsername(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 30);
 }
 
 async function getSetting(key) {
@@ -194,4 +216,4 @@ async function setSetting(key, value) {
   await all('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, value]);
 }
 
-module.exports = { init, all, one, getSetting, setSetting, usePg };
+module.exports = { init, all, one, getSetting, setSetting, usePg, normalizeUsername };
