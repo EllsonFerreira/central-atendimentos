@@ -6,6 +6,9 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { me: null, meta: null, users: [], clients: [], stats: null };
 const MAX_FILE = 10 * 1024 * 1024;
+// Usuário de login: 3 a 30 caracteres, letras minúsculas sem acento, números, ponto, hífen ou sublinhado.
+const USERNAME_ATTRS =
+  'pattern="[a-z0-9._\\-]{3,30}" maxlength="30" autocapitalize="none" spellcheck="false" autocomplete="off" title="3 a 30 caracteres: letras minúsculas sem acento, números, ponto, hífen ou sublinhado" oninput="this.value=this.value.toLowerCase()"';
 
 // ---------- utilitários ----------
 async function api(method, url, body) {
@@ -187,7 +190,8 @@ async function showAuth() {
       <p>${needsSetup ? 'Primeiro acesso: crie o usuário administrador.' : 'Entre com sua conta da equipe.'}</p>
       <form id="authForm">
         ${needsSetup ? '<div class="field"><label>Nome</label><input name="name" required autocomplete="name"></div>' : ''}
-        <div class="field"><label>E-mail</label><input name="email" type="email" required autocomplete="username"></div>
+        <div class="field"><label>Usuário</label><input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" ${needsSetup ? USERNAME_ATTRS : ''}></div>
+        ${needsSetup ? '<div class="field"><label>E-mail</label><input name="email" type="email" required autocomplete="email"></div>' : ''}
         <div class="field"><label>Senha${needsSetup ? ' (mín. 8 caracteres)' : ''}</label><input name="password" type="password" required minlength="${needsSetup ? 8 : 1}" autocomplete="${needsSetup ? 'new-password' : 'current-password'}"></div>
         <button class="btn" type="submit">${needsSetup ? 'Criar administrador' : 'Entrar'}</button>
       </form>
@@ -1032,7 +1036,10 @@ function userDialog(u, after) {
   dialog(
     `<h2>${editing ? 'Editar membro da equipe' : 'Novo membro da equipe'}</h2>
      <div class="field"><label>Nome *</label><input name="name" required value="${esc(u.name || '')}"></div>
-     ${editing ? `<div class="field"><label>E-mail</label><input value="${esc(u.email)}" disabled></div>` : '<div class="field"><label>E-mail (login) *</label><input name="email" type="email" required></div>'}
+     <div class="row">
+       <div class="field"><label>Usuário (login) *</label><input name="username" required value="${esc(u.username || '')}" ${USERNAME_ATTRS} placeholder="ex.: joao.silva"></div>
+       ${editing ? `<div class="field"><label>E-mail</label><input value="${esc(u.email)}" disabled></div>` : '<div class="field"><label>E-mail *</label><input name="email" type="email" required></div>'}
+     </div>
      <div class="row">
        <div class="field"><label>Setor *</label><select name="sector_id" required>${sectorOpts(u.sector_id)}</select></div>
        <div class="field"><label>Perfil</label><select name="role">${opts([['agente', 'Agente'], ['admin', 'Administrador']], u.role)}</select></div>
@@ -1060,10 +1067,10 @@ async function pageUsers(main) {
   S.users = await api('GET', '/api/users');
   main.innerHTML = `
     <div class="head"><h1>Equipe</h1><button class="btn" id="addUser">+ Novo membro</button></div>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Usuário</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
     ${S.users
       .map(
-        (u) => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${esc(sectorName(u.sector_id))}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
+        (u) => `<tr><td><b>${esc(u.name)}</b></td><td class="mono">${esc(u.username || '—')}</td><td>${esc(u.email)}</td><td>${esc(sectorName(u.sector_id))}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
         <td>${u.trello_username ? '@' + esc(u.trello_username) : '<span class="muted">—</span>'}</td>
         <td>${u.active ? 'Ativo' : '<span class="muted">Inativo</span>'}</td>
         <td><button class="btn ghost sm" data-edit="${u.id}">Editar</button></td></tr>`
@@ -1168,7 +1175,8 @@ async function pageProfile(main) {
     <div class="head"><h1>Meu perfil</h1></div>
     <form class="card pad" id="profForm" style="max-width:520px">
       <div class="field"><label>Nome</label><input name="name" value="${esc(S.me.name)}" required></div>
-      <div class="field"><label>E-mail</label><input value="${esc(S.me.email)}" disabled></div>
+      <div class="row"><div class="field"><label>Usuário (login)</label><input value="${esc(S.me.username || '')}" disabled></div>
+        <div class="field"><label>E-mail</label><input value="${esc(S.me.email)}" disabled></div></div>
       <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(S.me.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
       <div class="field"><label>Nova senha (opcional)</label><input name="password" type="password" minlength="8" autocomplete="new-password"></div>
       <div class="actions"><button class="btn" type="submit">Salvar</button></div>
