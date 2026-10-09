@@ -11,6 +11,7 @@ const trello = require('./src/trello');
 const tickets = require('./src/tickets');
 const clients = require('./src/clients');
 const catalog = require('./src/catalog');
+const reports = require('./src/reports');
 const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
 
 const app = express();
@@ -326,6 +327,30 @@ function dayPrefix() {
     .replace(/-/g, '');
 }
 
+// ---------- administração: relatórios e encerramento em lote ----------
+app.get('/api/reports', requireAdmin, wrap(async (req, res) => {
+  const { from, to, assignee } = req.query;
+  res.json(await reports.report({ from, to, assignee, sector: sectorScope(req) }));
+}));
+
+app.get('/api/admin/bulk/preview', requireAdmin, wrap(async (req, res) => {
+  res.json(
+    await tickets.bulkPreview({
+      sector: sectorScope(req),
+      statuses: String(req.query.statuses || '').split(',').filter(Boolean),
+      days: req.query.days,
+      assignee: req.query.assignee,
+    })
+  );
+}));
+
+app.post('/api/admin/bulk/close', requireAdmin, wrap(async (req, res) => {
+  const { numbers, target, reason } = req.body || {};
+  if (!Array.isArray(numbers) || !numbers.length) throw fail(400, 'Nenhum ticket selecionado.');
+  if (numbers.length > 50) throw fail(400, 'Envie no máximo 50 tickets por vez.');
+  res.json(await tickets.bulkClose(numbers, target, reason, req.user));
+}));
+
 // Reserva o próximo número ao abrir a tela de novo ticket (aparece no formulário).
 app.post('/api/tickets/reserve', wrap(async (req, res) => {
   res.json({ number: await tickets.reserveTicketNumber(req.user) });
@@ -401,13 +426,22 @@ app.get('/api/attachments/:id', wrap(async (req, res) => {
 
 app.get('/api/export.csv', wrap(async (req, res) => {
   const sector = sectorScope(req);
+  // Filtros opcionais: período de abertura (from/to, AAAA-MM-DD, horário de Brasília) e responsável.
+  const exportWhere = [];
+  const exportParams = [];
+  if (sector) exportWhere.push('t.sector_id = ?') && exportParams.push(sector);
+  const { from, to, assignee } = req.query;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) exportWhere.push('t.created_at >= ?') && exportParams.push(new Date(`${from}T00:00:00-03:00`).toISOString());
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) exportWhere.push('t.created_at <= ?') && exportParams.push(new Date(`${to}T23:59:59.999-03:00`).toISOString());
+  if (assignee === 'none') exportWhere.push('t.assignee_id IS NULL');
+  else if (Number(assignee)) exportWhere.push('t.assignee_id = ?') && exportParams.push(Number(assignee));
   const rows = await db.all(
     `SELECT t.number, s.name AS setor, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.subcategory, t.channel,
             t.session_id, t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
        LEFT JOIN sectors s ON s.id = t.sector_id
-      ${sector ? 'WHERE t.sector_id = ?' : ''} ORDER BY t.number`,
-    sector ? [sector] : []
+      ${exportWhere.length ? 'WHERE ' + exportWhere.join(' AND ') : ''} ORDER BY t.number`,
+    exportParams
   );
   const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

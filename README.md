@@ -26,6 +26,15 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 - Administradores podem **transferir** um ticket de setor (o card muda de quadro junto).
 - Novos setores podem ser criados em **Categorias e canais**.
 
+### Gestão (administradores)
+
+- **Relatórios**: período (hoje, 7/30 dias, mês atual/anterior ou personalizado), setor e técnico. Abertos ×
+  concluídos (remoto × visita técnica), em aberto agora, tempo médio/mediano de resolução, gráfico por dia/mês,
+  por técnico, categoria, canal, clientes, em aberto por status e por tempo sem movimentação. Imprimir e CSV.
+- **Encerramento em lote**: escolhe os status (Em análise, Pendente e Aguardando visita técnica pré-marcados;
+  Qualidade/Desenvolvimento desmarcados), dias sem movimentação e técnico; confere a lista, desmarca o que não
+  deve fechar e encerra como Concluído ou Visita técnica concluída, com motivo registrado no histórico e no card.
+
 ### Categorias, subcategorias e canais editáveis
 
 Em **Categorias e canais** (administradores): incluir, renomear, reordenar e remover canais de atendimento,
@@ -149,6 +158,7 @@ src/tickets.js     regras dos tickets, numeração e espelhamento no Trello
 src/trello.js      cliente da API do Trello (quadro, listas, cards, membros, anexos)
 src/clients.js     importação de clientes (planilha/API) e token de integração
 src/catalog.js     setores, canais, categorias e subcategorias (cadastros editáveis)
+src/reports.js     relatórios de acompanhamento
 src/auth.js        senhas (scrypt) e sessão por cookie assinado
 src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
 public/            interface (HTML/CSS/JS, sem framework)
