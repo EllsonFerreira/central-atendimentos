@@ -138,6 +138,9 @@ label { display: block; font-size: 12px; font-weight: 600; color: #475569; margi
 .follower button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
 .trello-err { color: var(--danger); font-size: 12px; margin-top: 6px; word-break: break-word; }
 
+.ticket-num { display: flex; align-items: baseline; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a5f; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }
+.ticket-num span { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+.ticket-num b { font-size: 20px; color: var(--primary); letter-spacing: .02em; }
 .ac { position: relative; flex: 1; }
 .ac-list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, .12); z-index: 20; max-height: 320px; overflow-y: auto; }

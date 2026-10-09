@@ -284,6 +284,7 @@ function renderShell() {
     </div>`;
   $('#logout').onclick = async (e) => {
     e.preventDefault();
+    releaseReservation();
     await api('POST', '/api/logout');
     showAuth();
   };
@@ -314,6 +315,7 @@ async function route() {
   const [path, qs] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(qs || '');
   const main = $('#main');
+  releaseReservation(); // saiu (ou reabriu) a tela de novo ticket sem salvar
   refreshCounts();
   try {
     let m;
@@ -530,15 +532,32 @@ function clientAutocomplete(root, onChange) {
   return { pick };
 }
 
+// ---------- reserva do número do novo ticket ----------
+// Ao abrir a tela, o próximo número é reservado para quem abriu. Saindo sem salvar, a reserva é
+// descartada (o número fica sem uso e não é reaproveitado, evitando duplicidade).
+function releaseReservation(viaBeacon) {
+  const number = S.reservation;
+  if (!number) return;
+  S.reservation = null;
+  const body = JSON.stringify({ number });
+  if (viaBeacon && navigator.sendBeacon) navigator.sendBeacon('/api/tickets/reserve/release', new Blob([body], { type: 'application/json' }));
+  else fetch('/api/tickets/reserve/release', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+}
+window.addEventListener('pagehide', () => releaseReservation(true));
+
 async function pageNewTicket(main) {
   setNav('novo');
   const admin = S.me.role === 'admin';
   const sectorId = viewSector() || String(S.me.sector_id || (S.catalog.sectors[0] || {}).id);
   const trelloTag = (u) => (u.trello_username ? `<span class="muted small">@${esc(u.trello_username)}</span>` : '');
+  const { number: reserved } = await api('POST', '/api/tickets/reserve');
+  S.reservation = reserved;
   main.innerHTML = `
-    <div class="head"><h1>Novo ticket</h1><span class="muted small">O número (AAAAMMDD + sequencial) é gerado ao salvar.</span></div>
+    <div class="head"><h1>Novo ticket</h1><span class="muted small">O número é reservado ao abrir esta tela. Se cancelar, ele é descartado.</span></div>
     <form id="newForm" class="new-grid">
       <div class="card pad">
+        <div class="ticket-num"><span>Ticket nº</span> <b class="mono">${esc(reserved)}</b></div>
+        <input type="hidden" name="reserved_number" value="${esc(reserved)}">
         <div class="field"><label>Cliente *</label>
           <div style="display:flex;gap:8px">
             <div class="ac"><input type="search" placeholder="Digite parte do nome fantasia, razão social ou CNPJ…" autocomplete="off" autofocus>
@@ -610,8 +629,9 @@ async function pageNewTicket(main) {
     const fd = new FormData(form);
     picker.files.forEach((f) => fd.append('files', f, f.name));
     try {
-      const { number } = await busy($('button[type=submit]', form), () => api('POST', '/api/tickets', fd));
-      toast(`Ticket ${number} aberto.`);
+      const { number, reserved: usedReservation } = await busy($('button[type=submit]', form), () => api('POST', '/api/tickets', fd));
+      S.reservation = null; // número consumido: não liberar ao sair da tela
+      toast(usedReservation ? `Ticket ${number} aberto.` : `A reserva expirou; ticket aberto com o nº ${number}.`);
       location.hash = `#/tickets/${number}`;
     } catch (err) {
       fail(err);
