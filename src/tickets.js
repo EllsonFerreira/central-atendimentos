@@ -2,7 +2,7 @@
 const db = require('./db');
 const trello = require('./trello');
 const catalog = require('./catalog');
-const { STATUSES, statusByKey, priorityByKey } = require('./constants');
+const { STATUSES, statusByKey, priorityByKey, isClosed } = require('./constants');
 
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const now = () => new Date().toISOString();
@@ -282,7 +282,7 @@ async function createTicket(fields, files, user) {
       user.id,
       ts,
       ts,
-      status === 'concluido' ? ts : null,
+      isClosed(status) ? ts : null,
       sectorId,
       catItem.subs.length ? subcategory : null,
       sessionId,
@@ -310,7 +310,7 @@ async function changeStatus(t, newStatus, user) {
   await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [
     newStatus,
     ts,
-    newStatus === 'concluido' ? ts : null,
+    isClosed(newStatus) ? ts : null,
     t.id,
   ]);
   await addSystemAction(t.id, user ? user.id : null, `Status alterado: ${statusByKey(t.status).label} → ${statusByKey(newStatus).label}`);
@@ -462,7 +462,7 @@ async function syncFromTrello() {
     const s = statuses[t.trello_card_id];
     if (s && s !== t.status) {
       const ts = now();
-      await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [s, ts, s === 'concluido' ? ts : null, t.id]);
+      await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [s, ts, isClosed(s) ? ts : null, t.id]);
       await addSystemAction(t.id, null, `Card movido no Trello: ${statusByKey(t.status).label} → ${statusByKey(s).label}`);
       updated++;
     }

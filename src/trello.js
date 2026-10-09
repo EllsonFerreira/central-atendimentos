@@ -81,6 +81,27 @@ async function setupBoard({ name, existingBoardId, sid }) {
   return { id: board.id, url: board.url, name: board.name };
 }
 
+// Garante uma lista para cada status (ex.: status novo adicionado depois). Não mexe nas já ligadas;
+// adota uma lista aberta com o mesmo nome ou cria no fim do quadro.
+async function ensureLists(sid) {
+  const board = await boardId(sid);
+  if (!board || !(await hasCredentials())) return [];
+  const missing = [];
+  for (const s of STATUSES) if (!(await listIdFor(s.key, sid))) missing.push(s);
+  if (!missing.length) return [];
+  const lists = await api('GET', `/boards/${board}/lists?filter=open`);
+  const created = [];
+  for (const s of missing) {
+    let list = lists.find((l) => normalize(l.name) === normalize(s.trello));
+    if (!list) {
+      list = await api('POST', '/lists', { name: s.trello, idBoard: board, pos: 'bottom' });
+      created.push(s.trello);
+    }
+    await db.setSetting(sk(`trello_list_${s.key}`, sid), list.id);
+  }
+  return created;
+}
+
 // Situação do quadro de um setor (tela de Configurações).
 async function boardInfo(sid) {
   const lists = {};
@@ -211,6 +232,7 @@ module.exports = {
   isReady,
   hasCredentials,
   setupBoard,
+  ensureLists,
   boardInfo,
   createCard,
   updateCard,

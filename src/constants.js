@@ -5,8 +5,14 @@ const STATUSES = [
   { key: 'aguardando_externo', label: 'Aguardando atend. externo', trello: 'Aguardando abertura de atendimento externo', color: '#7c3aed' },
   { key: 'qualidade', label: 'Encaminhado p/ Qualidade', trello: 'Encaminhados para Qualidade', color: '#0891b2' },
   { key: 'desenvolvimento', label: 'Encaminhado p/ Desenvolvimento', trello: 'Encaminhados para Desenvolvimento', color: '#db2777' },
-  { key: 'concluido', label: 'Concluído', trello: 'Atendimentos concluídos', color: '#16a34a' },
+  { key: 'concluido', label: 'Concluído', trello: 'Atendimentos concluídos', color: '#16a34a', closed: true },
+  // Concluído presencialmente (separado dos concluídos por acesso remoto).
+  { key: 'externo_concluido', label: 'Atend. externo concluído', trello: 'Atendimentos externos concluídos', color: '#0f766e', closed: true },
 ];
+
+// Status que encerram o ticket (gravam a data de conclusão e não contam como "em aberto").
+const isClosed = (k) => !!(STATUSES.find((s) => s.key === k) || {}).closed;
+const CLOSED_SQL = STATUSES.filter((s) => s.closed).map((s) => `'${s.key}'`).join(', ');
 
 // Prioridades ↔ etiquetas do Trello.
 const PRIORITIES = [
@@ -28,4 +34,4 @@ const priorityByKey = (k) => PRIORITIES.find((p) => p.key === k);
 const CATEGORIES = [];
 const CHANNELS = [];
 
-module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey };
+module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL };
