@@ -333,24 +333,33 @@ app.get('/api/reports', requireAdmin, wrap(async (req, res) => {
   res.json(await reports.report({ from, to, assignee, sector: sectorScope(req) }));
 }));
 
-// Dashboards escolhidos por usuário (Painel e Relatórios): lista ordenada de ids de widgets.
+// Dashboards escolhidos por usuário (Painel e Relatórios): lista ordenada de ids de widgets
+// e o formato de cada um (ex.: { serie: 'linhas' }).
 const PREF_PAGES = ['painel', 'relatorios'];
 const WIDGET_IDS = ['serie', 'matriz', 'tecnico', 'status', 'aging', 'categoria', 'canal', 'clientes', 'recentes'];
+const prefKey = (req, kind) => `${kind}:${req.user.id}:${req.params.page}`;
 app.get('/api/prefs/:page', wrap(async (req, res) => {
   if (!PREF_PAGES.includes(req.params.page)) throw fail(404, 'Página inválida.');
-  const raw = await db.getSetting(`prefs:${req.user.id}:${req.params.page}`);
-  res.json({ widgets: raw ? JSON.parse(raw) : null });
+  const raw = await db.getSetting(prefKey(req, 'prefs'));
+  const views = await db.getSetting(prefKey(req, 'views'));
+  res.json({ widgets: raw ? JSON.parse(raw) : null, views: views ? JSON.parse(views) : {} });
 }));
 app.put('/api/prefs/:page', wrap(async (req, res) => {
   if (!PREF_PAGES.includes(req.params.page)) throw fail(404, 'Página inválida.');
-  const list = req.body && req.body.widgets;
-  if (list === null) {
-    await db.all('DELETE FROM settings WHERE key = ?', [`prefs:${req.user.id}:${req.params.page}`]);
-    return res.json({ ok: true });
+  const body = req.body || {};
+  if (body.views !== undefined) {
+    if (!body.views || typeof body.views !== 'object' || Array.isArray(body.views)) throw fail(400, 'Formato inválido.');
+    const clean = {};
+    for (const [id, v] of Object.entries(body.views)) if (WIDGET_IDS.includes(id) && /^[a-z]{3,12}$/.test(v)) clean[id] = v;
+    await db.setSetting(prefKey(req, 'views'), JSON.stringify(clean));
   }
-  if (!Array.isArray(list)) throw fail(400, 'Lista inválida.');
-  const clean = [...new Set(list.filter((w) => WIDGET_IDS.includes(w)))];
-  await db.setSetting(`prefs:${req.user.id}:${req.params.page}`, JSON.stringify(clean));
+  if (body.widgets === null) {
+    await db.all('DELETE FROM settings WHERE key IN (?, ?)', [prefKey(req, 'prefs'), prefKey(req, 'views')]);
+  } else if (body.widgets !== undefined) {
+    if (!Array.isArray(body.widgets)) throw fail(400, 'Lista inválida.');
+    const clean = [...new Set(body.widgets.filter((w) => WIDGET_IDS.includes(w)))];
+    await db.setSetting(prefKey(req, 'prefs'), JSON.stringify(clean));
+  }
   res.json({ ok: true });
 }));
 
