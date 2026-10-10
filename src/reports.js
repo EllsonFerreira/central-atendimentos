@@ -8,6 +8,7 @@ const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const localDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+const localHour = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' });
 
 function top(map, limit) {
   const all = [...map.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
@@ -53,13 +54,25 @@ async function report({ from, to, sector, assignee }) {
     return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
   };
 
-  // Série no tempo: por dia (até 62 dias) ou por mês.
+  // Série no tempo: por hora (um dia só), por dia (até 62 dias) ou por mês.
   const byMonth = spanDays > 62;
-  const keyOf = (iso) => (byMonth ? localDay(iso).slice(0, 7) : localDay(iso));
+  const byHour = spanDays === 1;
+  const granularity = byHour ? 'hour' : byMonth ? 'month' : 'day';
+  const keyOf = (iso) => (byHour ? `${localDay(iso)}T${localHour(iso)}` : byMonth ? localDay(iso).slice(0, 7) : localDay(iso));
   const buckets = new Map();
-  for (let d = new Date(`${from}T12:00:00${OFFSET}`); localDay(d.toISOString()) <= to; d = new Date(d.getTime() + 86400000)) {
-    const k = keyOf(d.toISOString());
-    if (!buckets.has(k)) buckets.set(k, { key: k, opened: 0, closed: 0 });
+  if (byHour) {
+    // Dia de hoje: só até a hora atual (horas futuras apareceriam como zero).
+    const nowIso = new Date().toISOString();
+    const lastHour = from === localDay(nowIso) ? Number(localHour(nowIso)) : 23;
+    for (let h = 0; h <= lastHour; h++) {
+      const k = `${from}T${String(h).padStart(2, '0')}`;
+      buckets.set(k, { key: k, opened: 0, closed: 0 });
+    }
+  } else {
+    for (let d = new Date(`${from}T12:00:00${OFFSET}`); localDay(d.toISOString()) <= to; d = new Date(d.getTime() + 86400000)) {
+      const k = keyOf(d.toISOString());
+      if (!buckets.has(k)) buckets.set(k, { key: k, opened: 0, closed: 0 });
+    }
   }
   for (const r of opened) buckets.get(keyOf(r.created_at)) && buckets.get(keyOf(r.created_at)).opened++;
   for (const r of closed) buckets.get(keyOf(r.closed_at)) && buckets.get(keyOf(r.closed_at)).closed++;
@@ -119,6 +132,7 @@ async function report({ from, to, sector, assignee }) {
     from,
     to,
     byMonth,
+    granularity,
     totals: {
       opened: opened.length,
       closed: closed.length,
