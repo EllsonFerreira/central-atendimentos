@@ -341,12 +341,32 @@ async function route() {
 window.addEventListener('hashchange', route);
 
 // ---------- painel ----------
+const PAINEL_PERIODS = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês']];
+
 async function pageDashboard(main) {
   setNav('painel');
-  const [stats, recent] = await Promise.all([api('GET', '/api/tickets/stats?' + withSector()), api('GET', '/api/tickets?' + withSector('open=1'))]);
+  const admin = isAdmin();
+  let period = '7d';
+  try {
+    period = localStorage.getItem('ca_painel_period') || '7d';
+  } catch {}
+  if (!PAINEL_PERIODS.some(([k]) => k === period)) period = '7d';
+  const [from, to] = periodRange(period);
+  const [stats, recent, report, widgets] = await Promise.all([
+    api('GET', '/api/tickets/stats?' + withSector()),
+    api('GET', '/api/tickets?' + withSector('open=1')),
+    admin ? api('GET', '/api/reports?' + withSector(new URLSearchParams({ from, to }))) : null,
+    admin ? loadWidgetPrefs('painel') : ['recentes'],
+  ]);
   const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
   main.innerHTML = `
-    <div class="head"><h1>Painel <span class="muted small">· ${esc(viewSector() ? sectorName(viewSector()) : 'Todos os setores')}</span></h1><span class="muted">${new Date().toLocaleDateString('pt-BR', { dateStyle: 'full' })}</span></div>
+    <div class="head"><h1>Painel <span class="muted small">· ${esc(viewSector() ? sectorName(viewSector()) : 'Todos os setores')}</span></h1>
+      <div class="actions">${
+        admin
+          ? `<label class="check muted small">Gráficos: <select id="painelPeriod" style="width:auto">${opts(PAINEL_PERIODS, period)}</select></label>
+             <button class="btn ghost sm" id="customize">Personalizar</button>`
+          : `<span class="muted">${new Date().toLocaleDateString('pt-BR', { dateStyle: 'full' })}</span>`
+      }</div></div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Abertos hoje</div><div class="n">${stats.today}</div></div>
       <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">Em aberto (todos)</div><div class="n">${open}</div></a>
@@ -358,35 +378,17 @@ async function pageDashboard(main) {
         .map((s) => `<a class="card tile" style="--c:${s.color}" href="#/tickets?status=${s.key}"><div class="muted small">${esc(s.label)}</div><div class="n">${stats.byStatus[s.key] || 0}</div></a>`)
         .join('')}
     </div>
-    ${techMatrix(stats.byAssignee)}
-    <div class="card"><div class="head" style="padding:14px 16px 0"><h2>Em aberto — atualizados recentemente</h2></div>${ticketTable(recent.slice(0, 15))}</div>`;
-}
-
-// Tabela técnico × status, cada número abre a lista filtrada.
-function techMatrix(byAssignee) {
-  const count = (uid, st) => (byAssignee.find((r) => (r.assignee_id ?? null) === uid && r.status === st) || { n: 0 }).n;
-  const sid = viewSector();
-  const people = S.users
-    .filter((u) => byAssignee.some((r) => r.assignee_id === u.id) || (u.active && (!sid || Number(u.sector_id) === Number(sid))))
-    .map((u) => ({ id: u.id, name: u.name }));
-  if (byAssignee.some((r) => r.assignee_id == null)) people.push({ id: null, name: 'Sem responsável' });
-  const cell = (uid, st) => {
-    const n = count(uid, st);
-    const href = `#/tickets?assignee=${uid ?? 'none'}${st ? '&status=' + st : ''}`;
-    return `<td style="text-align:center">${n ? `<a href="${href}"><b>${n}</b></a>` : '<span class="muted">0</span>'}</td>`;
-  };
-  return `<div class="card" style="margin-bottom:18px"><div class="head" style="padding:14px 16px 0"><h2>Tickets por técnico</h2></div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th>
-      ${S.meta.statuses.map((s) => `<th style="text-align:center"><span class="prio" style="--c:${s.color}">${esc(s.label)}</span></th>`).join('')}
-      <th style="text-align:center">Em aberto</th></tr></thead><tbody>
-    ${people
-      .map((p) => {
-        const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + count(p.id, s.key), 0);
-        return `<tr><td><b>${esc(p.name)}</b></td>${S.meta.statuses.map((s) => cell(p.id, s.key)).join('')}
-          <td style="text-align:center">${open ? `<a href="#/tickets?assignee=${p.id ?? 'none'}&open=1"><b>${open}</b></a>` : '<span class="muted">0</span>'}</td></tr>`;
-      })
-      .join('')}
-    </tbody></table></div></div>`;
+    <div class="rep-grid" id="widgets"></div>`;
+  renderWidgets($('#widgets'), widgets, report, { recent, period: PAINEL_PERIODS.find(([k]) => k === period)[1] });
+  if (admin) {
+    $('#painelPeriod').onchange = (e) => {
+      try {
+        localStorage.setItem('ca_painel_period', e.target.value);
+      } catch {}
+      route();
+    };
+    $('#customize').onclick = () => customizeWidgets('painel', widgets, () => route());
+  }
 }
 
 function ticketTable(rows) {
@@ -1202,6 +1204,130 @@ function bindSeriesTooltip(root, series, byMonth) {
   });
 }
 
+// ---------- dashboards (widgets) do Painel e dos Relatórios ----------
+// Cada widget recebe o relatório (/api/reports) e um contexto; quem vê quais é escolhido por usuário.
+function techPerfWidget(r) {
+  return `<div class="card pad rep-card rep-wide"><h2>Desempenho por técnico</h2>
+    ${
+      r.byTech.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th><th class="num">Abertos no período</th><th class="num">Concluídos no período</th><th class="num">Em aberto agora</th><th class="num">Tempo médio de resolução</th></tr></thead><tbody>
+      ${r.byTech
+        .map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.opened}</td><td class="num">${x.closed}</td><td class="num">${x.openNow}</td><td class="num">${fmtHours(x.avgHours)}</td></tr>`)
+        .join('')}</tbody></table></div>`
+        : '<div class="muted small">Sem dados no período.</div>'
+    }</div>`;
+}
+
+// Técnico × status: colunas em aberto = agora; colunas de conclusão = concluídos no período.
+function matrixWidget(r, ctx) {
+  const open = S.meta.statuses.filter((s) => !s.closed);
+  const closed = S.meta.statuses.filter((s) => s.closed);
+  const cell = (row, s) => {
+    const n = row.counts[s.key] || 0;
+    if (!n) return '<td class="num"><span class="muted">0</span></td>';
+    const href = s.closed ? null : `#/tickets?assignee=${row.id ?? 'none'}&status=${s.key}`;
+    return `<td class="num">${href ? `<a href="${href}"><b>${n}</b></a>` : `<b>${n}</b>`}</td>`;
+  };
+  const head = (s) => `<th class="num"><span class="prio" style="--c:${s.color}">${esc(s.label)}</span></th>`;
+  return `<div class="card pad rep-card rep-wide"><h2>Tickets por técnico × status</h2>
+    ${
+      r.matrix.length
+        ? `<div class="table-wrap"><table class="table matrix"><thead><tr><th>Técnico</th>${open.map(head).join('')}<th class="num">Total em aberto</th>${closed.map(head).join('')}</tr></thead><tbody>
+      ${r.matrix
+        .map((row) => {
+          const total = open.reduce((n, s) => n + (row.counts[s.key] || 0), 0);
+          return `<tr><td><b>${esc(row.name)}</b></td>${open.map((s) => cell(row, s)).join('')}
+            <td class="num sep-col">${total ? `<a href="#/tickets?assignee=${row.id ?? 'none'}&open=1"><b>${total}</b></a>` : '<span class="muted">0</span>'}</td>
+            ${closed.map((s) => cell(row, s)).join('')}</tr>`;
+        })
+        .join('')}</tbody></table></div>
+      <div class="muted small" style="margin-top:6px">Status em aberto: situação atual. ${closed.map((s) => esc(s.label)).join(' e ')}: concluídos em ${esc(ctx.period || 'período')}.</div>`
+        : '<div class="muted small">Sem dados.</div>'
+    }</div>`;
+}
+
+const WIDGETS = {
+  serie: { title: 'Abertos × concluídos (gráfico)', render: (r) => seriesChart(r.series, r.byMonth), after: (root, r) => bindSeriesTooltip(root, r.series, r.byMonth) },
+  matriz: { title: 'Tickets por técnico × status', render: matrixWidget },
+  tecnico: { title: 'Desempenho por técnico', render: techPerfWidget },
+  status: {
+    title: 'Em aberto agora, por status',
+    render: (r) => barTable('Em aberto agora, por status', r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}` })), { empty: 'Nenhum ticket em aberto.' }),
+  },
+  aging: {
+    title: 'Em aberto: tempo sem movimentação',
+    render: (r) =>
+      barTable('Em aberto: tempo sem movimentação', r.aging.map((a) => ({ name: a.label, n: a.n, href: a.minDays ? `#/encerramento?days=${a.minDays}` : null })), { empty: 'Nenhum ticket em aberto.' }),
+  },
+  categoria: { title: 'Abertos por categoria › subcategoria', render: (r) => barTable('Abertos por categoria › subcategoria', r.byCategory) },
+  canal: { title: 'Abertos por canal', render: (r) => barTable('Abertos por canal', r.byChannel) },
+  clientes: { title: 'Clientes com mais tickets abertos', render: (r) => barTable('Clientes com mais tickets abertos', r.byClient) },
+  recentes: {
+    title: 'Em aberto — atualizados recentemente',
+    render: (r, ctx) => `<div class="card rep-wide"><div class="head" style="padding:14px 16px 0"><h2>Em aberto — atualizados recentemente</h2></div>${ticketTable((ctx.recent || []).slice(0, 15))}</div>`,
+  },
+};
+const DEFAULT_WIDGETS = {
+  painel: ['serie', 'status', 'aging', 'recentes'],
+  relatorios: ['serie', 'tecnico', 'matriz', 'status', 'aging', 'categoria', 'canal', 'clientes'],
+};
+// "Atualizados recentemente" só faz sentido no Painel (lista ao vivo, sem período).
+const widgetsFor = (page) => Object.keys(WIDGETS).filter((id) => page === 'painel' || id !== 'recentes');
+
+async function loadWidgetPrefs(page) {
+  try {
+    const { widgets } = await api('GET', `/api/prefs/${page}`);
+    if (Array.isArray(widgets)) return widgets.filter((w) => widgetsFor(page).includes(w));
+  } catch {}
+  return DEFAULT_WIDGETS[page];
+}
+
+function renderWidgets(box, ids, report, ctx) {
+  box.innerHTML = ids.length
+    ? ids.map((id) => WIDGETS[id].render(report, ctx)).join('')
+    : '<div class="card pad rep-wide muted">Nenhum dashboard selecionado. Use "Personalizar" para escolher.</div>';
+  for (const id of ids) if (WIDGETS[id].after) WIDGETS[id].after(box, report);
+}
+
+// Escolha e ordem dos dashboards (salvo no servidor, por usuário).
+function customizeWidgets(page, current, after) {
+  const all = widgetsFor(page);
+  let order = [...current, ...all.filter((id) => !current.includes(id))];
+  const on = new Set(current);
+  const draw = (form) => {
+    $('#wList', form).innerHTML = order
+      .map(
+        (id, i) => `<div class="cat-row"><label class="check"><input type="checkbox" data-w="${id}" ${on.has(id) ? 'checked' : ''}> ${esc(WIDGETS[id].title)}</label>
+        <span class="cat-tools"><button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button><button type="button" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} title="Descer">↓</button></span></div>`
+      )
+      .join('');
+    $$('[data-w]', form).forEach((c) => (c.onchange = () => (c.checked ? on.add(c.dataset.w) : on.delete(c.dataset.w))));
+    const swap = (i, j) => (([order[i], order[j]] = [order[j], order[i]]), draw(form));
+    $$('[data-up]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1)));
+    $$('[data-down]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.down, +b.dataset.down + 1)));
+  };
+  const form = dialog(
+    `<h2>Personalizar ${page === 'painel' ? 'o Painel' : 'os Relatórios'}</h2>
+     <p class="muted small" style="margin-top:-6px">Marque os dashboards que quer ver e ajuste a ordem. Vale só para você.</p>
+     <div id="wList"></div>
+     <div class="actions" style="margin-top:14px;justify-content:space-between">
+       <button type="button" class="btn ghost" id="wReset">Restaurar padrão</button>
+       <span><button type="button" class="btn ghost" data-close>Cancelar</button> <button class="btn" type="submit">Salvar</button></span></div>`,
+    async () => {
+      await api('PUT', `/api/prefs/${page}`, { widgets: order.filter((id) => on.has(id)) });
+      toast('Dashboards atualizados.');
+      after();
+    }
+  );
+  draw(form);
+  $('#wReset', form).onclick = async () => {
+    await api('PUT', `/api/prefs/${page}`, { widgets: null });
+    $('#dlg').close();
+    toast('Padrão restaurado.');
+    after();
+  };
+}
+
 async function pageReports(main, params) {
   setNav('relatorios');
   if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
@@ -1209,14 +1335,13 @@ async function pageReports(main, params) {
   const [from, to] = preset === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : periodRange(preset);
   const assignee = params.get('assignee') || '';
   const q = withSector(new URLSearchParams({ from, to, ...(assignee ? { assignee } : {}) }));
-  const r = await api('GET', '/api/reports?' + q);
+  const [r, widgets] = await Promise.all([api('GET', '/api/reports?' + q), loadWidgetPrefs('relatorios')]);
   const t = r.totals;
   const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
-  const statusRows = r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}${assignee ? '&assignee=' + assignee : ''}` }));
-  const agingRows = r.aging.map((a) => ({ name: a.label, n: a.n, href: a.minDays ? `#/encerramento?days=${a.minDays}` : null }));
+  const periodLabel = preset === 'custom' ? `${fmtDay(from)} a ${fmtDay(to)}` : { hoje: 'hoje', '7d': 'últimos 7 dias', '30d': 'últimos 30 dias', mes: 'este mês', mes_ant: 'mês passado' }[preset];
   main.innerHTML = `
     <div class="head"><h1>Relatórios <span class="muted small">· ${esc(sectorLabel)}</span></h1>
-      <div class="actions no-print"><a class="btn ghost" href="/api/export.csv?${q}">Exportar tickets do período (CSV)</a><button class="btn ghost" id="repPrint">Imprimir</button></div></div>
+      <div class="actions no-print"><button class="btn ghost" id="customize">Personalizar</button><a class="btn ghost" href="/api/export.csv?${q}">Exportar tickets do período (CSV)</a><button class="btn ghost" id="repPrint">Imprimir</button></div></div>
     <form class="card pad rep-filters no-print" id="repForm">
       <div class="field"><label>Período</label><select name="p">${opts(
         [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês'], ['mes_ant', 'Mês passado'], ['custom', 'Personalizado']],
@@ -1239,28 +1364,11 @@ async function pageReports(main, params) {
       <div class="card kpi"><div class="l">Tempo médio de resolução</div><div class="n">${fmtHours(t.avgHours)}</div>
         <div class="muted small">mediana ${fmtHours(t.medianHours)}</div></div>
     </div>
-    <div class="rep-grid">
-      ${seriesChart(r.series, r.byMonth)}
-      <div class="card pad rep-card rep-wide"><h2>Por técnico</h2>
-        ${
-          r.byTech.length
-            ? `<div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th><th class="num">Abertos no período</th><th class="num">Concluídos no período</th><th class="num">Em aberto agora</th><th class="num">Tempo médio de resolução</th></tr></thead><tbody>
-          ${r.byTech
-            .map(
-              (x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.opened}</td><td class="num">${x.closed}</td><td class="num">${x.openNow}</td><td class="num">${fmtHours(x.avgHours)}</td></tr>`
-            )
-            .join('')}</tbody></table></div>`
-            : '<div class="muted small">Sem dados no período.</div>'
-        }</div>
-      ${barTable('Em aberto agora, por status', statusRows, { empty: 'Nenhum ticket em aberto.' })}
-      ${barTable('Em aberto: tempo sem movimentação', agingRows, { empty: 'Nenhum ticket em aberto.' })}
-      ${barTable('Abertos por categoria › subcategoria', r.byCategory)}
-      ${barTable('Abertos por canal', r.byChannel)}
-      ${barTable('Clientes com mais tickets abertos', r.byClient)}
-    </div>
+    <div class="rep-grid" id="widgets"></div>
     <p class="muted small no-print">"Em aberto" e "tempo sem movimentação" mostram a situação atual (não dependem do período). Clique numa faixa de tempo para ir ao encerramento em lote.</p>`;
 
-  bindSeriesTooltip(main, r.series, r.byMonth);
+  renderWidgets($('#widgets'), widgets, r, { period: periodLabel });
+  $('#customize').onclick = () => customizeWidgets('relatorios', widgets, () => route());
   const form = $('#repForm');
   const syncDates = () => {
     const range = periodRange(form.p.value);
