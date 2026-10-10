@@ -17,6 +17,7 @@ function top(map, limit) {
 }
 
 const inc = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
+const inc2 = (obj, key) => (obj[key] = (obj[key] || 0) + 1);
 const hours = (r) => (new Date(r.closed_at) - new Date(r.created_at)) / 3600000;
 
 async function report({ from, to, sector, assignee }) {
@@ -77,6 +78,17 @@ async function report({ from, to, sector, assignee }) {
     .map(({ h, ...t }) => ({ ...t, avgHours: h.length ? h.reduce((a, b) => a + b, 0) / h.length : null }))
     .sort((a, b) => b.closed - a.closed || b.opened - a.opened);
 
+  // Técnico × status: status em aberto = situação atual; status de conclusão = concluídos no período.
+  const matrixMap = new Map();
+  const mrow = (id) => {
+    const k = id || 0;
+    if (!matrixMap.has(k)) matrixMap.set(k, { id: id || null, name: id ? users.get(id) || `#${id}` : 'Sem responsável', counts: {} });
+    return matrixMap.get(k);
+  };
+  for (const r of openNow) inc2(mrow(r.assignee_id).counts, r.status);
+  for (const r of closed) inc2(mrow(r.assignee_id).counts, r.status);
+  const matrix = [...matrixMap.values()].sort((a, b) => (a.id === null) - (b.id === null) || a.name.localeCompare(b.name));
+
   const cats = new Map();
   const chans = new Map();
   const clients = new Map();
@@ -118,6 +130,7 @@ async function report({ from, to, sector, assignee }) {
     },
     series: [...buckets.values()],
     byTech,
+    matrix,
     byCategory: top(cats, 12),
     byChannel: top(chans, 8),
     byClient: top(clients, 10),
