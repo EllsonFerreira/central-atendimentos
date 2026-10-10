@@ -138,6 +138,49 @@ label { display: block; font-size: 12px; font-weight: 600; color: #475569; margi
 .follower button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
 .trello-err { color: var(--danger); font-size: 12px; margin-top: 6px; word-break: break-word; }
 
+/* ---------- relatórios ---------- */
+:root { --series-1: #2a78d6; --series-2: #eb6834; --grid: #e1e0d9; --axis: #898781; }
+.rep-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; align-items: end; }
+.rep-filters .field { margin: 0; }
+.rep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 12px; }
+.rep-card h2 { margin-bottom: 12px; }
+.rep-wide { grid-column: 1 / -1; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); }
+.legend b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.sw.s1 { background: var(--series-1); }
+.sw.s2 { background: var(--series-2); }
+.chart-wrap { position: relative; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart .grid { stroke: var(--grid); stroke-width: 1; }
+.chart .base { stroke: #c3c2b7; stroke-width: 1; }
+.chart .axis { fill: var(--axis); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .s1 { fill: var(--series-1); }
+.chart .s2 { fill: var(--series-2); }
+.chart .hit { fill: transparent; cursor: crosshair; }
+.chart .hit.on { fill: rgba(15, 23, 42, .05); }
+.tip { position: absolute; pointer-events: none; background: #0f172a; color: #fff; font-size: 12px; padding: 8px 10px; border-radius: 6px; line-height: 1.6; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, .2); }
+.tip b { font-variant-numeric: tabular-nums; }
+.bar-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bar-table td { padding: 5px 0; vertical-align: middle; }
+.bt-name { width: 42%; padding-right: 10px !important; word-break: break-word; }
+.bt-bar span { display: block; height: 10px; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bt-n { width: 48px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bt-pct { width: 44px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bulk-status { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 4px; }
+.bulk-list { max-height: 480px; overflow-y: auto; }
+.print-only { display: none; }
+@media (max-width: 960px) { .rep-grid { grid-template-columns: 1fr; } }
+@media print {
+  .side, .top, .no-print, .toast { display: none !important; }
+  .shell { display: block; }
+  #main { padding: 0; }
+  .print-only { display: block; }
+  .card { break-inside: avoid; box-shadow: none; }
+  body { background: #fff; }
+}
 .ticket-num { display: flex; align-items: baseline; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a5f; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }
 .ticket-num span { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
 .ticket-num b { font-size: 20px; color: var(--primary); letter-spacing: .02em; }

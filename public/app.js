@@ -264,6 +264,7 @@ function renderShell() {
           ${S.meta.statuses
             .map((s) => `<a class="sub" href="#/tickets?status=${s.key}" data-nav="st-${s.key}"><span><span class="dot" style="background:${s.color}"></span>${esc(s.label)}</span><span class="count" data-count="${s.key}">0</span></a>`)
             .join('')}
+          ${admin ? '<div class="sep">Gestão</div><a href="#/relatorios" data-nav="relatorios">Relatórios</a><a href="#/encerramento" data-nav="encerramento">Encerramento em lote</a>' : ''}
           <div class="sep">Cadastros</div>
           <a href="#/clientes" data-nav="clientes">Clientes</a>
           ${admin ? '<a href="#/usuarios" data-nav="usuarios">Equipe</a>' : ''}
@@ -327,6 +328,8 @@ async function route() {
     else if (path === '/clientes/importar') await pageImportClients(main);
     else if (path === '/usuarios') await pageUsers(main);
     else if (path === '/cadastros') await pageCatalog(main);
+    else if (path === '/relatorios') await pageReports(main, params);
+    else if (path === '/encerramento') await pageBulkClose(main, params);
     else if (path === '/config') await pageConfig(main);
     else if (path === '/perfil') await pageProfile(main);
     else main.innerHTML = '<div class="empty">Página não encontrada.</div>';
@@ -1099,6 +1102,299 @@ async function pageUsers(main) {
     </tbody></table></div></div>`;
   $('#addUser').onclick = () => userDialog(null, () => pageUsers(main));
   $$('[data-edit]').forEach((b) => (b.onclick = () => userDialog(S.users.find((u) => String(u.id) === b.dataset.edit), () => pageUsers(main))));
+}
+
+// ---------- relatórios (administração) ----------
+const ymd = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+function periodRange(preset) {
+  const today = new Date();
+  const t = ymd(today);
+  const [y, m] = t.split('-').map(Number);
+  const pad = (n) => String(n).padStart(2, '0');
+  if (preset === 'hoje') return [t, t];
+  if (preset === '7d') return [ymd(new Date(today - 6 * 86400000)), t];
+  if (preset === '30d') return [ymd(new Date(today - 29 * 86400000)), t];
+  if (preset === 'mes') return [`${y}-${pad(m)}-01`, t];
+  if (preset === 'mes_ant') {
+    const py = m === 1 ? y - 1 : y;
+    const pm = m === 1 ? 12 : m - 1;
+    return [`${py}-${pad(pm)}-01`, `${py}-${pad(pm)}-${pad(new Date(py, pm, 0).getDate())}`];
+  }
+  return null;
+}
+const fmtHours = (h) => (h == null ? '—' : h < 24 ? `${h.toFixed(1).replace('.', ',')} h` : `${(h / 24).toFixed(1).replace('.', ',')} dias`);
+const fmtDay = (k) => (k.length === 7 ? `${k.slice(5)}/${k.slice(0, 4)}` : `${k.slice(8)}/${k.slice(5, 7)}`);
+
+// Tabela com barra de dados (uma série só: tom único, rótulo de valor em tinta de texto).
+function barTable(title, rows, opts = {}) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  return `<div class="card pad rep-card"><h2>${esc(title)}</h2>
+    ${
+      rows.length && total
+        ? `<table class="bar-table"><tbody>${rows
+            .map(
+              (r) => `<tr><td class="bt-name">${r.href ? `<a href="${r.href}">${esc(r.name)}</a>` : esc(r.name)}</td>
+          <td class="bt-bar"><span style="width:${Math.max(2, (r.n / max) * 100)}%" title="${esc(r.name)}: ${r.n}"></span></td>
+          <td class="bt-n">${r.n}</td><td class="bt-pct muted">${Math.round((r.n / total) * 100)}%</td></tr>`
+            )
+            .join('')}</tbody></table>`
+        : `<div class="muted small">${opts.empty || 'Sem dados no período.'}</div>`
+    }</div>`;
+}
+
+// Abertos × concluídos no tempo: barras agrupadas (2 séries, legenda + rótulos, tooltip no hover).
+function seriesChart(series, byMonth) {
+  const W = 920;
+  const H = 240;
+  const pad = { l: 36, r: 8, t: 12, b: 28 };
+  const max = Math.max(1, ...series.flatMap((s) => [s.opened, s.closed]));
+  const step = Math.max(1, Math.ceil(max / 4));
+  const yMax = step * 4;
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const gw = iw / series.length;
+  const bw = Math.max(2, Math.min(18, (gw - 6) / 2));
+  const y = (v) => pad.t + ih - (v / yMax) * ih;
+  const labelEvery = Math.ceil(series.length / 15);
+  const bar = (x, v, cls) => {
+    if (!v) return '';
+    const top = y(v);
+    const h = pad.t + ih - top;
+    const r = Math.min(4, bw / 2, h);
+    // topo arredondado, base reta no eixo
+    return `<path class="${cls}" d="M${x},${pad.t + ih} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${pad.t + ih} Z"/>`;
+  };
+  let svg = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = step * i;
+    svg += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  }
+  series.forEach((s, i) => {
+    const x0 = pad.l + i * gw + (gw - (bw * 2 + 2)) / 2;
+    svg += bar(x0, s.opened, 's1') + bar(x0 + bw + 2, s.closed, 's2');
+    if (i % labelEvery === 0) svg += `<text class="axis" x="${pad.l + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle">${fmtDay(s.key)}</text>`;
+    svg += `<rect class="hit" data-i="${i}" x="${pad.l + i * gw}" y="${pad.t}" width="${gw}" height="${ih}"/>`;
+  });
+  svg += `<line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>`;
+  const sum = (k) => series.reduce((a, s) => a + s[k], 0);
+  return `<div class="card pad rep-card rep-wide"><div class="chart-head"><h2>Abertos × concluídos por ${byMonth ? 'mês' : 'dia'}</h2>
+      <div class="legend"><span><i class="sw s1"></i>Abertos <b>${sum('opened')}</b></span><span><i class="sw s2"></i>Concluídos <b>${sum('closed')}</b></span></div></div>
+    <div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Tickets abertos e concluídos por ${byMonth ? 'mês' : 'dia'}">${svg}</svg><div class="tip" hidden></div></div></div>`;
+}
+
+function bindSeriesTooltip(root, series, byMonth) {
+  const tip = $('.tip', root);
+  const wrap = $('.chart-wrap', root);
+  $$('.hit', root).forEach((r) => {
+    r.addEventListener('mousemove', (e) => {
+      const s = series[Number(r.dataset.i)];
+      tip.innerHTML = `<b>${byMonth ? fmtDay(s.key) : new Date(s.key + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</b>
+        <div><i class="sw s1"></i>Abertos <b>${s.opened}</b></div><div><i class="sw s2"></i>Concluídos <b>${s.closed}</b></div>`;
+      tip.hidden = false;
+      const box = wrap.getBoundingClientRect();
+      const x = e.clientX - box.left;
+      tip.style.left = `${Math.min(x + 12, box.width - tip.offsetWidth - 4)}px`;
+      tip.style.top = `${e.clientY - box.top - tip.offsetHeight - 8}px`;
+      r.classList.add('on');
+    });
+    r.addEventListener('mouseleave', () => ((tip.hidden = true), r.classList.remove('on')));
+  });
+}
+
+async function pageReports(main, params) {
+  setNav('relatorios');
+  if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
+  const preset = params.get('p') || (params.get('from') ? 'custom' : '30d');
+  const [from, to] = preset === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : periodRange(preset);
+  const assignee = params.get('assignee') || '';
+  const q = withSector(new URLSearchParams({ from, to, ...(assignee ? { assignee } : {}) }));
+  const r = await api('GET', '/api/reports?' + q);
+  const t = r.totals;
+  const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
+  const statusRows = r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}${assignee ? '&assignee=' + assignee : ''}` }));
+  const agingRows = r.aging.map((a) => ({ name: a.label, n: a.n, href: a.minDays ? `#/encerramento?days=${a.minDays}` : null }));
+  main.innerHTML = `
+    <div class="head"><h1>Relatórios <span class="muted small">· ${esc(sectorLabel)}</span></h1>
+      <div class="actions no-print"><a class="btn ghost" href="/api/export.csv?${q}">Exportar tickets do período (CSV)</a><button class="btn ghost" id="repPrint">Imprimir</button></div></div>
+    <form class="card pad rep-filters no-print" id="repForm">
+      <div class="field"><label>Período</label><select name="p">${opts(
+        [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês'], ['mes_ant', 'Mês passado'], ['custom', 'Personalizado']],
+        preset
+      )}</select></div>
+      <div class="field"><label>De</label><input type="date" name="from" value="${from}"></div>
+      <div class="field"><label>Até</label><input type="date" name="to" value="${to}"></div>
+      <div class="field"><label>Técnico</label><select name="assignee"><option value="">Todos</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${opts(
+        sectorUsers(viewSector()).map((u) => [u.id, u.name]),
+        assignee
+      )}</select></div>
+      <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Atualizar</button></div>
+    </form>
+    <p class="muted small print-only">Período: ${fmtDay(from)}/${from.slice(0, 4)} a ${fmtDay(to)}/${to.slice(0, 4)} · ${esc(sectorLabel)}</p>
+    <div class="kpis">
+      <div class="card kpi"><div class="l">Abertos no período</div><div class="n">${t.opened}</div></div>
+      <div class="card kpi"><div class="l">Concluídos no período</div><div class="n">${t.closed}</div>
+        <div class="muted small">${t.closedRemote} remotos · ${t.closedVisit} visitas técnicas</div></div>
+      <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">Em aberto agora</div><div class="n">${t.openNow}</div></a>
+      <div class="card kpi"><div class="l">Tempo médio de resolução</div><div class="n">${fmtHours(t.avgHours)}</div>
+        <div class="muted small">mediana ${fmtHours(t.medianHours)}</div></div>
+    </div>
+    <div class="rep-grid">
+      ${seriesChart(r.series, r.byMonth)}
+      <div class="card pad rep-card rep-wide"><h2>Por técnico</h2>
+        ${
+          r.byTech.length
+            ? `<div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th><th class="num">Abertos no período</th><th class="num">Concluídos no período</th><th class="num">Em aberto agora</th><th class="num">Tempo médio de resolução</th></tr></thead><tbody>
+          ${r.byTech
+            .map(
+              (x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.opened}</td><td class="num">${x.closed}</td><td class="num">${x.openNow}</td><td class="num">${fmtHours(x.avgHours)}</td></tr>`
+            )
+            .join('')}</tbody></table></div>`
+            : '<div class="muted small">Sem dados no período.</div>'
+        }</div>
+      ${barTable('Em aberto agora, por status', statusRows, { empty: 'Nenhum ticket em aberto.' })}
+      ${barTable('Em aberto: tempo sem movimentação', agingRows, { empty: 'Nenhum ticket em aberto.' })}
+      ${barTable('Abertos por categoria › subcategoria', r.byCategory)}
+      ${barTable('Abertos por canal', r.byChannel)}
+      ${barTable('Clientes com mais tickets abertos', r.byClient)}
+    </div>
+    <p class="muted small no-print">"Em aberto" e "tempo sem movimentação" mostram a situação atual (não dependem do período). Clique numa faixa de tempo para ir ao encerramento em lote.</p>`;
+
+  bindSeriesTooltip(main, r.series, r.byMonth);
+  const form = $('#repForm');
+  const syncDates = () => {
+    const range = periodRange(form.p.value);
+    if (range) [form.from.value, form.to.value] = range;
+  };
+  form.p.onchange = syncDates;
+  form.from.onchange = form.to.onchange = () => (form.p.value = 'custom');
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const p = new URLSearchParams();
+    if (form.p.value === 'custom') p.set('from', form.from.value), p.set('to', form.to.value);
+    else p.set('p', form.p.value);
+    if (form.assignee.value) p.set('assignee', form.assignee.value);
+    location.hash = '#/relatorios?' + p;
+  };
+  $('#repPrint').onclick = () => window.print();
+}
+
+// ---------- encerramento em lote (administração) ----------
+const BULK_DEFAULT = ['em_analise', 'pendente', 'aguardando_externo'];
+const BULK_WARN = ['qualidade', 'desenvolvimento'];
+
+async function pageBulkClose(main, params) {
+  setNav('encerramento');
+  if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
+  const openStatuses = S.meta.statuses.filter((s) => !s.closed);
+  const closedStatuses = S.meta.statuses.filter((s) => s.closed);
+  const chosen = params.get('statuses') ? params.get('statuses').split(',') : BULK_DEFAULT;
+  const days = params.has('days') ? params.get('days') : '7';
+  const assignee = params.get('assignee') || '';
+  const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
+  main.innerHTML = `
+    <div class="head"><h1>Encerramento em lote <span class="muted small">· ${esc(sectorLabel)}</span></h1></div>
+    <p class="muted" style="margin-top:-8px">Para encerrar de uma vez tickets que ficaram em aberto mas já foram resolvidos. O setor é o escolhido no menu lateral.</p>
+    <form class="card pad" id="bulkForm">
+      <h2 style="margin-bottom:10px">1. Quais tickets</h2>
+      <label>Status a encerrar</label>
+      <div class="bulk-status">${openStatuses
+        .map(
+          (s) => `<label class="check"><input type="checkbox" name="st" value="${s.key}" ${chosen.includes(s.key) ? 'checked' : ''}>
+          <span class="badge" style="--c:${s.color}">${esc(s.label)}</span>${BULK_WARN.includes(s.key) ? ' <span class="muted small">(não recomendado)</span>' : ''}</label>`
+        )
+        .join('')}</div>
+      <div class="row" style="margin-top:12px">
+        <div class="field"><label>Sem movimentação há pelo menos (dias)</label><input type="number" name="days" min="0" max="3650" value="${esc(days)}"></div>
+        <div class="field"><label>Técnico</label><select name="assignee"><option value="">Todos</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${opts(
+          sectorUsers(viewSector()).map((u) => [u.id, u.name]),
+          assignee
+        )}</select></div>
+      </div>
+      <div class="actions" style="justify-content:flex-start"><button class="btn" type="submit">Buscar tickets</button></div>
+    </form>
+    <div id="bulkResult"></div>`;
+
+  const form = $('#bulkForm');
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const st = $$('input[name=st]:checked', form).map((i) => i.value);
+    if (!st.length) return toast('Escolha ao menos um status.', 'err');
+    if (st.some((s) => BULK_WARN.includes(s)) && !confirm('Você incluiu Qualidade/Desenvolvimento. Esses tickets normalmente dependem de outra equipe. Continuar a busca?')) return;
+    const p = new URLSearchParams({ statuses: st.join(','), days: form.days.value || '0' });
+    if (form.assignee.value) p.set('assignee', form.assignee.value);
+    if (location.hash === '#/encerramento?' + p) loadBulk(p);
+    else location.hash = '#/encerramento?' + p;
+  };
+  if (params.has('statuses') || params.has('days')) {
+    const p = new URLSearchParams({ statuses: chosen.join(','), days });
+    if (assignee) p.set('assignee', assignee);
+    await loadBulk(p);
+  }
+
+  async function loadBulk(p) {
+    const rows = await api('GET', '/api/admin/bulk/preview?' + withSector(p));
+    const box = $('#bulkResult');
+    if (!rows.length) return (box.innerHTML = '<div class="card pad" style="margin-top:16px"><div class="muted">Nenhum ticket encontrado com esses filtros.</div></div>');
+    box.innerHTML = `
+      <div class="card" style="margin-top:16px">
+        <div class="head" style="padding:14px 16px 0"><h2>2. Confira a lista <span class="muted small">(${rows.length}${rows.length >= 2000 ? '+' : ''} encontrados)</span></h2>
+          <label class="check"><input type="checkbox" id="bulkAll" checked> Marcar todos</label></div>
+        <div class="table-wrap bulk-list"><table class="table"><thead><tr><th></th><th>Ticket</th><th>Assunto / Cliente</th><th>Status</th><th class="hide-sm">Responsável</th><th class="hide-sm">Aberto em</th><th>Última movimentação</th></tr></thead><tbody>
+        ${rows
+          .map(
+            (t) => `<tr><td><input type="checkbox" class="bulk-pick" value="${t.number}" checked></td>
+            <td class="mono"><a href="#/tickets/${t.number}" target="_blank">${t.number}</a></td>
+            <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}${!viewSector() ? ' · <b>' + esc(sectorName(t.sector_id)) + '</b>' : ''}</div></td>
+            <td>${badge(t.status)}</td><td class="hide-sm">${esc(t.assignee_name || '—')}</td>
+            <td class="hide-sm muted small">${fmt(t.created_at)}</td><td class="small">${rel(t.updated_at)}</td></tr>`
+          )
+          .join('')}
+        </tbody></table></div>
+      </div>
+      <form class="card pad" id="bulkApply" style="margin-top:16px">
+        <h2 style="margin-bottom:10px">3. Encerrar</h2>
+        <div class="row">
+          <div class="field"><label>Encerrar como *</label><select name="target" required>${opts(closedStatuses.map((s) => [s.key, s.label]), 'concluido')}</select></div>
+        </div>
+        <div class="field"><label>Motivo (vai para o histórico de cada ticket e para o card no Trello) *</label>
+          <textarea name="reason" rows="2" required maxlength="500">Atendimento já resolvido, encerrado conforme orientação da gestão.</textarea></div>
+        <div class="actions" style="justify-content:flex-start"><button class="btn danger" type="submit" id="bulkGo"></button><span class="muted small" id="bulkProgress"></span></div>
+      </form>`;
+    const picks = () => $$('.bulk-pick:checked', box).map((i) => i.value);
+    const label = () => {
+      const n = picks().length;
+      $('#bulkGo').textContent = `Encerrar ${n} ticket(s)`;
+      $('#bulkGo').disabled = !n;
+    };
+    $('#bulkAll').onchange = (e) => ($$('.bulk-pick', box).forEach((i) => (i.checked = e.target.checked)), label());
+    $$('.bulk-pick', box).forEach((i) => (i.onchange = label));
+    label();
+    $('#bulkApply').onsubmit = async (e) => {
+      e.preventDefault();
+      const numbers = picks();
+      const target = e.target.target.value;
+      const reason = e.target.reason.value.trim();
+      if (!confirm(`Encerrar ${numbers.length} ticket(s) como "${statusOf(target).label}"?\n\nOs cards serão movidos no Trello. Para desfazer, será preciso reabrir cada ticket manualmente.`)) return;
+      const total = { closed: 0, skipped: 0 };
+      try {
+        await busy($('#bulkGo'), async () => {
+          for (let i = 0; i < numbers.length; i += 25) {
+            $('#bulkProgress').textContent = `Encerrando ${Math.min(i + 25, numbers.length)} de ${numbers.length}…`;
+            const r = await api('POST', '/api/admin/bulk/close', { numbers: numbers.slice(i, i + 25), target, reason });
+            total.closed += r.closed.length;
+            total.skipped += r.skipped.length;
+          }
+        });
+        toast(`${total.closed} ticket(s) encerrado(s)${total.skipped ? `, ${total.skipped} já estavam encerrados` : ''}.`);
+        refreshCounts();
+        await loadBulk(p);
+      } catch (err) {
+        $('#bulkProgress').textContent = `Parou com erro depois de ${total.closed} encerrado(s).`;
+        fail(err);
+      }
+    };
+  }
 }
 
 // ---------- cadastros: canais, categorias, subcategorias e setores ----------
