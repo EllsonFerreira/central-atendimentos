@@ -35,7 +35,9 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   desempenho por técnico, tickets por técnico × status, categoria, canal, clientes, em aberto por status e por
   tempo sem movimentação. Imprimir e CSV.
 - **Personalizar** (no Painel e nos Relatórios): cada administrador escolhe quais dashboards aparecem, em que
-  ordem e em que formato; a escolha fica salva no usuário. "Restaurar padrão" volta ao conjunto original.
+  ordem, em que formato e com que largura (tela inteira ou meia tela; dois de meia tela seguidos ficam lado a lado);
+  a escolha fica salva no usuário. "Restaurar padrão" volta ao conjunto original. No Painel, o padrão é
+  "Abertos × concluídos" e "Em aberto — atualizados recentemente" lado a lado.
 - **Formato de cada gráfico**, trocado direto no card: abertos × concluídos em colunas, linhas ou tabela;
   rankings (status, tempo parado, categoria, canal, clientes) em barras, colunas ou tabela; desempenho por técnico
   em tabela ou barras; técnico × status em tabela ou mapa de calor.
