@@ -260,6 +260,8 @@ const ICONS = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.5c1.3-2 3.2-3 5.5-3s4.2 1 5.5 3"/>',
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  widen: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
+  narrow: '<path d="M2 12h7M15 12h7M6 8l4 4-4 4M18 8l-4 4 4 4"/>',
 };
 const ic = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 const navLink = (href, key, icon, label, extra = '') =>
@@ -419,7 +421,7 @@ async function pageDashboard(main) {
     api('GET', '/api/tickets/stats?' + withSector()),
     api('GET', '/api/tickets?' + withSector('open=1')),
     admin ? api('GET', '/api/reports?' + withSector(new URLSearchParams({ from, to }))) : null,
-    admin ? loadWidgetPrefs('painel') : { widgets: ['recentes'], views: {} },
+    admin ? loadWidgetPrefs('painel') : { widgets: ['recentes'], views: {}, sizes: {} },
   ]);
   const widgets = prefs.widgets;
   const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
@@ -443,19 +445,31 @@ async function pageDashboard(main) {
         .join('')}
     </div>
     <div class="rep-grid" id="widgets"></div>`;
-  const ctx = { recent, period: PERIOD_TEXT[period], page: 'painel', views: prefs.views };
+  // Agentes veem só a lista de recentes, sempre na largura toda (sem personalização).
+  const ctx = { recent, period: PERIOD_TEXT[period], page: 'painel', views: prefs.views, sizes: prefs.sizes, fixed: !admin };
   renderWidgets($('#widgets'), widgets, report, ctx);
   if (admin) {
     $('#painelPeriod').onchange = (e) => {
       painelPeriod = e.target.value;
       route();
     };
-    $('#customize').onclick = () => customizeWidgets('painel', { widgets, views: ctx.views }, () => route());
+    $('#customize').onclick = () => customizeWidgets('painel', { widgets, views: ctx.views, sizes: ctx.sizes }, () => route());
   }
 }
 
-function ticketTable(rows) {
+function ticketTable(rows, opts = {}) {
   if (!rows.length) return '<div class="empty">Nenhum ticket encontrado.</div>';
+  // Versão enxuta (card de meia largura no Painel): ticket/responsável, assunto/cliente, status/atualizado.
+  if (opts.compact)
+    return `<div class="table-wrap"><table class="table compact"><thead><tr><th>Ticket</th><th>Assunto / Cliente</th><th>Status</th></tr></thead><tbody>
+    ${rows
+      .map(
+        (t) => `<tr class="click" data-go="#/tickets/${t.number}">
+        <td><span class="mono">${t.number}</span><div class="muted small">${esc(t.assignee_name || 'Sem responsável')}</div></td>
+        <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}</div></td>
+        <td>${badge(t.status)}<div class="muted small" title="${fmt(t.updated_at)}">${rel(t.updated_at)}</div></td></tr>`
+      )
+      .join('')}</tbody></table></div>`;
   return `<div class="table-wrap"><table class="table"><thead><tr>
       <th>Ticket</th><th>Assunto / Cliente</th><th>Status</th><th class="hide-sm">Prioridade</th><th class="hide-sm">Responsável</th><th class="hide-sm">Atualizado</th><th></th>
     </tr></thead><tbody>
@@ -1257,10 +1271,10 @@ function barsView(rows, empty) {
     )
     .join('')}</tbody></table>`;
 }
-function colsView(rows, empty, label) {
+function colsView(rows, empty, label, size) {
   const total = rows.reduce((s, r) => s + r.n, 0);
   if (!rows.length || !total) return noData(empty);
-  const W = 520;
+  const W = size === 'full' ? 920 : 520;
   const H = 250;
   const pad = { l: 32, r: 8, t: 18, b: 74 };
   const { step, yMax } = yScale(Math.max(...rows.map((r) => r.n)));
@@ -1296,9 +1310,9 @@ function singleWidget(title, rowsOf, opts = {}) {
   return {
     title,
     views: SINGLE_VIEWS,
-    render: (r, ctx, view) => {
+    render: (r, ctx, view, size) => {
       const rows = rowsOf(r);
-      if (view === 'colunas') return colsView(rows, opts.empty, title);
+      if (view === 'colunas') return colsView(rows, opts.empty, title, size);
       if (view === 'tabela') return tableView(rows, opts.empty, opts.head);
       return barsView(rows, opts.empty);
     },
@@ -1306,14 +1320,16 @@ function singleWidget(title, rowsOf, opts = {}) {
 }
 
 // --- abertos × concluídos no tempo (2 séries) ---
-function seriesView(r, view) {
+function seriesView(r, view, size) {
   const series = r.series;
+  const half = size === 'half';
   const g = granOf(r);
   if (view === 'tabela')
     return `<div class="table-wrap tbl-scroll"><table class="table"><thead><tr><th>${g === 'hour' ? 'Hora' : g === 'month' ? 'Mês' : 'Dia'}</th><th class="num">Abertos</th><th class="num">Concluídos</th></tr></thead><tbody>
       ${series.map((s) => `<tr><td>${esc(fmtKeyLong(s.key, g))}</td><td class="num">${s.opened}</td><td class="num">${s.closed}</td></tr>`).join('')}
       <tr class="total"><td>Total</td><td class="num">${series.reduce((a, s) => a + s.opened, 0)}</td><td class="num">${series.reduce((a, s) => a + s.closed, 0)}</td></tr></tbody></table></div>`;
-  const W = 920;
+  // Na meia largura o desenho é mais estreito para o texto não encolher.
+  const W = half ? 520 : 920;
   const H = 240;
   const pad = { l: 36, r: 8, t: 12, b: 28 };
   const { step, yMax } = yScale(Math.max(1, ...series.flatMap((s) => [s.opened, s.closed])));
@@ -1323,7 +1339,7 @@ function seriesView(r, view) {
   const gw = iw / series.length;
   const bw = Math.max(2, Math.min(18, (gw - 6) / 2));
   const y = (v) => pad.t + ih - (v / yMax) * ih;
-  const labelEvery = Math.ceil(series.length / 15);
+  const labelEvery = Math.ceil(series.length / (half ? 8 : 15));
   const cx = (i) => pad.l + i * gw + gw / 2;
   let svg = gridLines(W, pad, y, step);
   if (view === 'linhas') {
@@ -1418,7 +1434,7 @@ const WIDGETS = {
     wide: true,
     views: [['colunas', 'Colunas'], ['linhas', 'Linhas'], ['tabela', 'Tabela']],
     legend: (r, view) => (view === 'tabela' ? '' : seriesLegend(r)),
-    render: (r, ctx, view) => seriesView(r, view),
+    render: (r, ctx, view, size) => seriesView(r, view, size),
   },
   matriz: {
     title: 'Tickets por técnico × status',
@@ -1447,14 +1463,25 @@ const WIDGETS = {
   clientes: singleWidget('Clientes com mais tickets abertos', (r) => r.byClient, { head: 'Cliente' }),
   recentes: {
     title: 'Em aberto — atualizados recentemente',
-    bare: true,
-    render: (r, ctx) => `<div class="card rep-wide" data-wid="recentes"><div class="head" style="padding:14px 16px 0"><h2>Em aberto — atualizados recentemente</h2></div>${ticketTable((ctx.recent || []).slice(0, 15))}</div>`,
+    wide: true,
+    render: (r, ctx, view, size) =>
+      size === 'half'
+        ? `<div class="rec-box">${ticketTable((ctx.recent || []).slice(0, 15), { compact: true })}</div><div class="small" style="margin-top:8px"><a href="#/tickets?open=1">Ver todos em aberto →</a></div>`
+        : ticketTable((ctx.recent || []).slice(0, 15)),
   },
 };
 const DEFAULT_WIDGETS = {
-  painel: ['serie', 'status', 'aging', 'recentes'],
+  painel: ['serie', 'recentes', 'status', 'aging'],
   relatorios: ['serie', 'tecnico', 'matriz', 'status', 'aging', 'categoria', 'canal', 'clientes'],
 };
+// Largura padrão: no Painel o gráfico no tempo e a lista de recentes ficam lado a lado.
+const DEFAULT_SIZES = { painel: { serie: 'half', recentes: 'half' }, relatorios: {} };
+function sizeOf(id, ctx) {
+  if (ctx.fixed) return WIDGETS[id].wide ? 'full' : 'half';
+  const s = ctx.sizes && ctx.sizes[id];
+  if (s === 'full' || s === 'half') return s;
+  return DEFAULT_SIZES[ctx.page]?.[id] || (WIDGETS[id].wide ? 'full' : 'half');
+}
 // "Atualizados recentemente" só faz sentido no Painel (lista ao vivo, sem período).
 const widgetsFor = (page) => Object.keys(WIDGETS).filter((id) => page === 'painel' || id !== 'recentes');
 const widgetLabel = (id) => WIDGETS[id].label || WIDGETS[id].title;
@@ -1467,27 +1494,32 @@ function viewOf(id, views) {
 
 async function loadWidgetPrefs(page) {
   try {
-    const { widgets, views } = await api('GET', `/api/prefs/${page}`);
-    return { widgets: Array.isArray(widgets) ? widgets.filter((w) => widgetsFor(page).includes(w)) : DEFAULT_WIDGETS[page], views: views || {} };
+    const { widgets, views, sizes } = await api('GET', `/api/prefs/${page}`);
+    return { widgets: Array.isArray(widgets) ? widgets.filter((w) => widgetsFor(page).includes(w)) : DEFAULT_WIDGETS[page], views: views || {}, sizes: sizes || {} };
   } catch {
-    return { widgets: DEFAULT_WIDGETS[page], views: {} };
+    return { widgets: DEFAULT_WIDGETS[page], views: {}, sizes: {} };
   }
 }
 
+const SIZE_OPTS = [['full', 'Tela inteira'], ['half', 'Meia tela']];
 function widgetHtml(id, report, ctx) {
   const w = WIDGETS[id];
-  if (w.bare) return w.render(report, ctx);
   const view = viewOf(id, ctx.views);
+  const size = sizeOf(id, ctx);
   const title = typeof w.title === 'function' ? w.title(report) : w.title;
   const seg =
-    w.views.length > 1
+    w.views && w.views.length > 1
       ? `<div class="seg no-print" role="group" aria-label="Formato do gráfico">${w.views
           .map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${k === view}"${k === view ? ' class="on"' : ''}>${l}</button>`)
           .join('')}</div>`
       : '';
-  return `<div class="card pad rep-card${w.wide ? ' rep-wide' : ''}" data-wid="${id}">
-    <div class="chart-head"><h2>${esc(title)}</h2><div class="w-tools">${w.legend ? w.legend(report, view) : ''}${seg}</div></div>
-    ${w.render(report, ctx, view)}</div>`;
+  const sizeBtn = ctx.fixed
+    ? ''
+    : `<button type="button" class="icon-btn sm no-print w-size" data-size="${size === 'half' ? 'full' : 'half'}"
+    title="${size === 'half' ? 'Ocupar a tela inteira' : 'Ocupar meia tela'}" aria-label="${size === 'half' ? 'Ocupar a tela inteira' : 'Ocupar meia tela'}">${ic(size === 'half' ? 'widen' : 'narrow')}</button>`;
+  return `<div class="card pad rep-card${size === 'full' ? ' rep-wide' : ''}" data-wid="${id}">
+    <div class="chart-head"><h2>${esc(title)}</h2><div class="w-tools">${w.legend ? w.legend(report, view) : ''}${seg}${sizeBtn}</div></div>
+    ${w.render(report, ctx, view, size)}</div>`;
 }
 
 function renderWidgets(box, ids, report, ctx) {
@@ -1497,35 +1529,37 @@ function renderWidgets(box, ids, report, ctx) {
   bindWidgets(box, report, ctx);
 }
 
-// Troca de formato direto no card: redesenha só ele e salva a escolha.
+// Troca de formato ou de largura direto no card: redesenha só ele e salva a escolha.
 function bindWidgets(root, report, ctx) {
   bindTips(root);
-  $$('[data-view]', root).forEach(
-    (b) =>
-      (b.onclick = async () => {
-        const card = b.closest('[data-wid]');
-        const id = card.dataset.wid;
-        ctx.views = { ...ctx.views, [id]: b.dataset.view };
-        const tmp = document.createElement('div');
-        tmp.innerHTML = widgetHtml(id, report, ctx);
-        const fresh = tmp.firstElementChild;
-        card.replaceWith(fresh);
-        bindWidgets(fresh, report, ctx);
-        $(`[data-view="${b.dataset.view}"]`, fresh).focus();
-        try {
-          await api('PUT', `/api/prefs/${ctx.page}`, { views: ctx.views });
-        } catch (err) {
-          fail(err);
-        }
-      })
-  );
+  const change = async (b, kind, value, focusSel) => {
+    const card = b.closest('[data-wid]');
+    const id = card.dataset.wid;
+    ctx[kind] = { ...ctx[kind], [id]: value };
+    const tmp = document.createElement('div');
+    tmp.innerHTML = widgetHtml(id, report, ctx);
+    const fresh = tmp.firstElementChild;
+    card.replaceWith(fresh);
+    bindWidgets(fresh, report, ctx);
+    const f = $(focusSel, fresh);
+    if (f) f.focus();
+    try {
+      await api('PUT', `/api/prefs/${ctx.page}`, { [kind]: ctx[kind] });
+    } catch (err) {
+      fail(err);
+    }
+  };
+  $$('[data-view]', root).forEach((b) => (b.onclick = () => change(b, 'views', b.dataset.view, `[data-view="${b.dataset.view}"]`)));
+  $$('[data-size]', root).forEach((b) => (b.onclick = () => change(b, 'sizes', b.dataset.size, '[data-size]')));
 }
 
-// Escolha, ordem e formato dos dashboards (salvo no servidor, por usuário).
+// Escolha, ordem, formato e largura dos dashboards (salvo no servidor, por usuário).
 function customizeWidgets(page, prefs, after) {
   const all = widgetsFor(page);
   const current = prefs.widgets;
   const views = { ...prefs.views };
+  const sizes = {};
+  for (const id of all) sizes[id] = sizeOf(id, { page, sizes: prefs.sizes });
   let order = [...current, ...all.filter((id) => !current.includes(id))];
   const on = new Set(current);
   const draw = (form) => {
@@ -1536,26 +1570,28 @@ function customizeWidgets(page, prefs, after) {
           w.views && w.views.length > 1
             ? `<select data-v="${id}" aria-label="Formato de ${esc(widgetLabel(id))}">${opts(w.views, viewOf(id, views))}</select>`
             : '';
+        const width = `<select data-s="${id}" aria-label="Largura de ${esc(widgetLabel(id))}">${opts(SIZE_OPTS, sizes[id])}</select>`;
         return `<div class="cat-row"><label class="check"><input type="checkbox" data-w="${id}" ${on.has(id) ? 'checked' : ''}> ${esc(widgetLabel(id))}</label>
-        <span class="cat-tools">${pick}<button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button><button type="button" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} title="Descer">↓</button></span></div>`;
+        <span class="cat-tools">${pick}${width}<button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button><button type="button" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} title="Descer">↓</button></span></div>`;
       })
       .join('');
     $$('[data-w]', form).forEach((c) => (c.onchange = () => (c.checked ? on.add(c.dataset.w) : on.delete(c.dataset.w))));
     $$('[data-v]', form).forEach((s) => (s.onchange = () => (views[s.dataset.v] = s.value)));
+    $$('[data-s]', form).forEach((s) => (s.onchange = () => (sizes[s.dataset.s] = s.value)));
     const swap = (i, j) => (([order[i], order[j]] = [order[j], order[i]]), draw(form));
     $$('[data-up]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1)));
     $$('[data-down]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.down, +b.dataset.down + 1)));
   };
   const form = dialog(
     `<h2>Personalizar ${page === 'painel' ? 'o Painel' : 'os Relatórios'}</h2>
-     <p class="muted small" style="margin-top:-6px">Marque os dashboards que quer ver, escolha o formato e ajuste a ordem. Vale só para você.
-       O formato também pode ser trocado direto no gráfico.</p>
+     <p class="muted small" style="margin-top:-6px">Marque os dashboards que quer ver, escolha o formato e a largura e ajuste a ordem.
+       Dois dashboards de meia tela seguidos ficam lado a lado. Vale só para você; formato e largura também podem ser trocados direto no card.</p>
      <div id="wList" class="w-list"></div>
      <div class="actions" style="margin-top:14px;justify-content:space-between">
        <button type="button" class="btn ghost" id="wReset">Restaurar padrão</button>
        <span><button type="button" class="btn ghost" data-close>Cancelar</button> <button class="btn" type="submit">Salvar</button></span></div>`,
     async () => {
-      await api('PUT', `/api/prefs/${page}`, { widgets: order.filter((id) => on.has(id)), views });
+      await api('PUT', `/api/prefs/${page}`, { widgets: order.filter((id) => on.has(id)), views, sizes });
       toast('Dashboards atualizados.');
       after();
     }
@@ -1608,9 +1644,9 @@ async function pageReports(main, params) {
     <div class="rep-grid" id="widgets"></div>
     <p class="muted small no-print">"Em aberto" e "tempo sem movimentação" mostram a situação atual (não dependem do período). Clique numa faixa de tempo para ir ao encerramento em lote.</p>`;
 
-  const ctx = { period: periodLabel, page: 'relatorios', views: prefs.views };
+  const ctx = { period: periodLabel, page: 'relatorios', views: prefs.views, sizes: prefs.sizes };
   renderWidgets($('#widgets'), prefs.widgets, r, ctx);
-  $('#customize').onclick = () => customizeWidgets('relatorios', { widgets: prefs.widgets, views: ctx.views }, () => route());
+  $('#customize').onclick = () => customizeWidgets('relatorios', { widgets: prefs.widgets, views: ctx.views, sizes: ctx.sizes }, () => route());
   const form = $('#repForm');
   const syncDates = () => {
     const range = periodRange(form.p.value);

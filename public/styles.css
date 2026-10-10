@@ -214,6 +214,14 @@ label { display: block; font-size: 12px; font-weight: 600; color: #475569; margi
 .heatmap td.heat a { color: inherit; }
 .heat-legend { align-items: center; gap: 3px !important; font-size: 12px; }
 .heat-legend .sw { margin: 0; }
+.icon-btn.sm { width: 28px; height: 28px; border-color: var(--line); border-radius: 7px; }
+.icon-btn.sm .ic { width: 16px; height: 16px; }
+.table.compact th, .table.compact td { padding: 7px 8px; }
+.table.compact td:first-child, .table.compact td:nth-child(3) { white-space: nowrap; }
+/* lista de recentes em meia tela: mesma altura do gráfico ao lado, com rolagem */
+.rec-box .table-wrap { max-height: 262px; overflow-y: auto; }
+.rec-box thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+@media (max-width: 960px) { .w-size { display: none; } }
 .w-list .cat-tools select { width: auto; padding: 3px 6px; font-size: 12px; margin-right: 6px; }
 .tip { position: absolute; pointer-events: none; background: #0f172a; color: #fff; font-size: 12px; padding: 8px 10px; border-radius: 6px; line-height: 1.6; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, .2); }
 .tip b { font-variant-numeric: tabular-nums; }
