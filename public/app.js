@@ -245,37 +245,97 @@ async function refreshCounts() {
 }
 
 // ---------- layout ----------
+// Ícones do menu (traço, herdam a cor do texto).
+const ICONS = {
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/>',
+  plus: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  mine: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  list: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/>',
+  chart: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V6M16 16v-8"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 15c2 .6 3.2 2.2 3.8 5"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.5c1.3-2 3.2-3 5.5-3s4.2 1 5.5 3"/>',
+  logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+};
+const ic = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const navLink = (href, key, icon, label, extra = '') =>
+  `<a href="${href}" data-nav="${key}" data-label="${esc(label)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</a>`;
+
+// Menu lateral retrátil: no computador alterna entre completo e só ícones (lembrado no navegador);
+// no celular abre por cima da tela e fecha ao navegar.
+const SIDE_KEY = 'ca_side';
+const isMobile = () => matchMedia('(max-width: 760px)').matches;
+function applySide() {
+  const shell = $('.shell');
+  if (!shell) return;
+  let mini = false;
+  try {
+    mini = !isMobile() && localStorage.getItem(SIDE_KEY) === 'mini';
+  } catch {}
+  shell.classList.toggle('mini', mini);
+  if (!isMobile()) shell.classList.remove('open');
+  $$('.side [data-label]').forEach((a) => (mini ? (a.title = a.dataset.label) : a.removeAttribute('title')));
+  const btn = $('#sideToggle');
+  btn.setAttribute('aria-expanded', String(isMobile() ? shell.classList.contains('open') : !mini));
+  btn.title = isMobile() ? 'Menu' : mini ? 'Mostrar menu' : 'Recolher menu';
+}
+function toggleSide() {
+  const shell = $('.shell');
+  if (isMobile()) shell.classList.toggle('open');
+  else
+    try {
+      localStorage.setItem(SIDE_KEY, shell.classList.contains('mini') ? 'full' : 'mini');
+    } catch {
+      shell.classList.toggle('mini');
+      return;
+    }
+  applySide();
+}
+window.addEventListener('resize', applySide);
+window.addEventListener('hashchange', () => $('.shell') && $('.shell').classList.remove('open'));
+
 function renderShell() {
   const admin = S.me.role === 'admin';
+  const initials = S.me.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   $('#app').innerHTML = `
     <div class="shell">
-      <aside class="side">
-        <div class="brand"><i>✓</i> Central de Atendimentos</div>
+      <aside class="side" id="side">
+        <div class="brand"><i>✓</i><span class="lbl">Central de Atendimentos</span></div>
         <div class="sector-pick">${
           admin
             ? `<select id="sectorSel" title="Setor em exibição">${sectorOpts(S.viewSector, 'Todos os setores')}</select>`
             : `<span>${esc(sectorName(S.me.sector_id))}</span>`
         }</div>
         <nav>
-          <a href="#/" data-nav="painel">Painel</a>
-          <a href="#/novo" data-nav="novo">+ Novo ticket</a>
-          <a href="#/tickets?assignee=me&open=1" data-nav="meus">Meus tickets <span class="count" data-count="mine">0</span></a>
-          <a href="#/tickets" data-nav="tickets">Todos os tickets</a>
+          ${navLink('#/', 'painel', 'home', 'Painel')}
+          ${navLink('#/novo', 'novo', 'plus', 'Novo ticket')}
+          ${navLink('#/tickets?assignee=me&open=1', 'meus', 'mine', 'Meus tickets', '<span class="count" data-count="mine">0</span>')}
+          ${navLink('#/tickets', 'tickets', 'list', 'Todos os tickets')}
           ${S.meta.statuses
-            .map((s) => `<a class="sub" href="#/tickets?status=${s.key}" data-nav="st-${s.key}"><span><span class="dot" style="background:${s.color}"></span>${esc(s.label)}</span><span class="count" data-count="${s.key}">0</span></a>`)
+            .map((s) => `<a class="sub" href="#/tickets?status=${s.key}" data-nav="st-${s.key}"><span class="dot" style="background:${s.color}"></span><span class="lbl">${esc(s.label)}</span><span class="count" data-count="${s.key}">0</span></a>`)
             .join('')}
-          ${admin ? '<div class="sep">Gestão</div><a href="#/relatorios" data-nav="relatorios">Relatórios</a><a href="#/encerramento" data-nav="encerramento">Encerramento em lote</a>' : ''}
-          <div class="sep">Cadastros</div>
-          <a href="#/clientes" data-nav="clientes">Clientes</a>
-          ${admin ? '<a href="#/usuarios" data-nav="usuarios">Equipe</a>' : ''}
-          ${admin ? '<a href="#/cadastros" data-nav="cadastros">Categorias e canais</a>' : ''}
-          ${admin ? '<a href="#/config" data-nav="config">Configurações / Trello</a>' : ''}
-          <a href="#/perfil" data-nav="perfil">Meu perfil</a>
+          ${admin ? `<div class="sep"><span>Gestão</span></div>${navLink('#/relatorios', 'relatorios', 'chart', 'Relatórios')}${navLink('#/encerramento', 'encerramento', 'archive', 'Encerramento em lote')}` : ''}
+          <div class="sep"><span>Cadastros</span></div>
+          ${navLink('#/clientes', 'clientes', 'building', 'Clientes')}
+          ${admin ? navLink('#/usuarios', 'usuarios', 'users', 'Equipe') : ''}
+          ${admin ? navLink('#/cadastros', 'cadastros', 'tag', 'Categorias e canais') : ''}
+          ${admin ? navLink('#/config', 'config', 'gear', 'Configurações / Trello') : ''}
+          ${navLink('#/perfil', 'perfil', 'profile', 'Meu perfil')}
         </nav>
-        <div class="foot"><b>${esc(S.me.name)}</b>${admin ? 'Administrador' : 'Agente'} · <a href="#" id="logout" style="color:#9cc9ef">Sair</a></div>
+        <div class="foot">
+          <span class="avatar" title="${esc(S.me.name)}">${esc(initials)}</span>
+          <span class="who lbl"><b>${esc(S.me.name)}</b>${admin ? 'Administrador' : 'Agente'}</span>
+          <a href="#" id="logout" class="logout" data-label="Sair" aria-label="Sair">${ic('logout')}</a>
+        </div>
       </aside>
+      <div class="side-backdrop" id="sideBackdrop"></div>
       <div class="main">
         <header class="top">
+          <button type="button" class="icon-btn" id="sideToggle" aria-controls="side" aria-label="Mostrar ou ocultar o menu">${ic('menu')}</button>
           <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, ID sessão, título, cliente ou solicitante…"></form>
           <span class="grow"></span>
           <a class="btn" href="#/novo">+ Novo ticket</a>
@@ -283,9 +343,13 @@ function renderShell() {
         <section id="main"></section>
       </div>
     </div>`;
+  $('#sideToggle').onclick = toggleSide;
+  $('#sideBackdrop').onclick = () => $('.shell').classList.remove('open');
+  applySide();
   $('#logout').onclick = async (e) => {
     e.preventDefault();
     releaseReservation();
+    painelPeriod = 'hoje';
     await api('POST', '/api/logout');
     showAuth();
   };
@@ -342,22 +406,22 @@ window.addEventListener('hashchange', route);
 
 // ---------- painel ----------
 const PAINEL_PERIODS = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês']];
+const PERIOD_TEXT = { hoje: 'hoje', '7d': 'últimos 7 dias', '30d': 'últimos 30 dias', mes: 'este mês', mes_ant: 'mês passado' };
+// Os gráficos do Painel abrem sempre em "Hoje"; a troca vale enquanto a página estiver aberta.
+let painelPeriod = 'hoje';
 
 async function pageDashboard(main) {
   setNav('painel');
   const admin = isAdmin();
-  let period = '7d';
-  try {
-    period = localStorage.getItem('ca_painel_period') || '7d';
-  } catch {}
-  if (!PAINEL_PERIODS.some(([k]) => k === period)) period = '7d';
+  const period = painelPeriod;
   const [from, to] = periodRange(period);
-  const [stats, recent, report, widgets] = await Promise.all([
+  const [stats, recent, report, prefs] = await Promise.all([
     api('GET', '/api/tickets/stats?' + withSector()),
     api('GET', '/api/tickets?' + withSector('open=1')),
     admin ? api('GET', '/api/reports?' + withSector(new URLSearchParams({ from, to }))) : null,
-    admin ? loadWidgetPrefs('painel') : ['recentes'],
+    admin ? loadWidgetPrefs('painel') : { widgets: ['recentes'], views: {} },
   ]);
+  const widgets = prefs.widgets;
   const open = S.meta.statuses.filter((s) => !s.closed).reduce((n, s) => n + (stats.byStatus[s.key] || 0), 0);
   main.innerHTML = `
     <div class="head"><h1>Painel <span class="muted small">· ${esc(viewSector() ? sectorName(viewSector()) : 'Todos os setores')}</span></h1>
@@ -379,15 +443,14 @@ async function pageDashboard(main) {
         .join('')}
     </div>
     <div class="rep-grid" id="widgets"></div>`;
-  renderWidgets($('#widgets'), widgets, report, { recent, period: PAINEL_PERIODS.find(([k]) => k === period)[1] });
+  const ctx = { recent, period: PERIOD_TEXT[period], page: 'painel', views: prefs.views };
+  renderWidgets($('#widgets'), widgets, report, ctx);
   if (admin) {
     $('#painelPeriod').onchange = (e) => {
-      try {
-        localStorage.setItem('ca_painel_period', e.target.value);
-      } catch {}
+      painelPeriod = e.target.value;
       route();
     };
-    $('#customize').onclick = () => customizeWidgets('painel', widgets, () => route());
+    $('#customize').onclick = () => customizeWidgets('painel', { widgets, views: ctx.views }, () => route());
   }
 }
 
@@ -1127,144 +1190,265 @@ function periodRange(preset) {
 const fmtHours = (h) => (h == null ? '—' : h < 24 ? `${h.toFixed(1).replace('.', ',')} h` : `${(h / 24).toFixed(1).replace('.', ',')} dias`);
 const fmtDay = (k) => (k.length === 7 ? `${k.slice(5)}/${k.slice(0, 4)}` : `${k.slice(8)}/${k.slice(5, 7)}`);
 
-// Tabela com barra de dados (uma série só: tom único, rótulo de valor em tinta de texto).
-function barTable(title, rows, opts = {}) {
-  const max = Math.max(1, ...rows.map((r) => r.n));
-  const total = rows.reduce((s, r) => s + r.n, 0);
-  return `<div class="card pad rep-card"><h2>${esc(title)}</h2>
-    ${
-      rows.length && total
-        ? `<table class="bar-table"><tbody>${rows
-            .map(
-              (r) => `<tr><td class="bt-name">${r.href ? `<a href="${r.href}">${esc(r.name)}</a>` : esc(r.name)}</td>
-          <td class="bt-bar"><span style="width:${Math.max(2, (r.n / max) * 100)}%" title="${esc(r.name)}: ${r.n}"></span></td>
-          <td class="bt-n">${r.n}</td><td class="bt-pct muted">${Math.round((r.n / total) * 100)}%</td></tr>`
-            )
-            .join('')}</tbody></table>`
-        : `<div class="muted small">${opts.empty || 'Sem dados no período.'}</div>`
-    }</div>`;
-}
-
-// Abertos × concluídos no tempo: barras agrupadas (2 séries, legenda + rótulos, tooltip no hover).
-function seriesChart(series, byMonth) {
-  const W = 920;
-  const H = 240;
-  const pad = { l: 36, r: 8, t: 12, b: 28 };
-  const max = Math.max(1, ...series.flatMap((s) => [s.opened, s.closed]));
+// ---------- gráficos ----------
+// Cores: série 1 (azul) e série 2 (laranja) validadas; uma série só usa o azul. Rótulos em tinta de texto.
+const GRAN_TEXT = { hour: 'hora', day: 'dia', month: 'mês' };
+const granOf = (r) => r.granularity || (r.byMonth ? 'month' : 'day');
+const fmtKey = (k, g) => (g === 'hour' ? `${k.slice(11)}h` : g === 'month' ? `${k.slice(5)}/${k.slice(0, 4)}` : `${k.slice(8)}/${k.slice(5, 7)}`);
+const fmtKeyLong = (k, g) =>
+  g === 'hour'
+    ? `${k.slice(11)}:00 – ${k.slice(11)}:59`
+    : g === 'month'
+      ? fmtKey(k, g)
+      : new Date(k + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const tipAttr = (html) => `data-tip="${esc(html)}"`;
+const pctOf = (n, total) => (total ? Math.round((n / total) * 100) : 0);
+const noData = (msg) => `<div class="muted small">${msg || 'Sem dados no período.'}</div>`;
+function yScale(max) {
   const step = Math.max(1, Math.ceil(max / 4));
-  const yMax = step * 4;
-  const iw = W - pad.l - pad.r;
-  const ih = H - pad.t - pad.b;
-  const gw = iw / series.length;
-  const bw = Math.max(2, Math.min(18, (gw - 6) / 2));
-  const y = (v) => pad.t + ih - (v / yMax) * ih;
-  const labelEvery = Math.ceil(series.length / 15);
-  const bar = (x, v, cls) => {
-    if (!v) return '';
-    const top = y(v);
-    const h = pad.t + ih - top;
-    const r = Math.min(4, bw / 2, h);
-    // topo arredondado, base reta no eixo
-    return `<path class="${cls}" d="M${x},${pad.t + ih} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${pad.t + ih} Z"/>`;
-  };
+  return { step, yMax: step * 4 };
+}
+// Coluna com topo arredondado e base reta no eixo.
+function colPath(x, w, top, base, cls) {
+  const h = base - top;
+  if (h <= 0) return '';
+  const r = Math.min(4, w / 2, h);
+  return `<path class="${cls}" d="M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${base} Z"/>`;
+}
+function gridLines(W, pad, y, step) {
   let svg = '';
   for (let i = 0; i <= 4; i++) {
     const v = step * i;
     svg += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   }
-  series.forEach((s, i) => {
-    const x0 = pad.l + i * gw + (gw - (bw * 2 + 2)) / 2;
-    svg += bar(x0, s.opened, 's1') + bar(x0 + bw + 2, s.closed, 's2');
-    if (i % labelEvery === 0) svg += `<text class="axis" x="${pad.l + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle">${fmtDay(s.key)}</text>`;
-    svg += `<rect class="hit" data-i="${i}" x="${pad.l + i * gw}" y="${pad.t}" width="${gw}" height="${ih}"/>`;
-  });
-  svg += `<line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>`;
-  const sum = (k) => series.reduce((a, s) => a + s[k], 0);
-  return `<div class="card pad rep-card rep-wide"><div class="chart-head"><h2>Abertos × concluídos por ${byMonth ? 'mês' : 'dia'}</h2>
-      <div class="legend"><span><i class="sw s1"></i>Abertos <b>${sum('opened')}</b></span><span><i class="sw s2"></i>Concluídos <b>${sum('closed')}</b></span></div></div>
-    <div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Tickets abertos e concluídos por ${byMonth ? 'mês' : 'dia'}">${svg}</svg><div class="tip" hidden></div></div></div>`;
+  return svg;
 }
+const chartWrap = (svg, W, H, label) =>
+  `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${esc(label)}">${svg}</svg><div class="tip" hidden></div></div>`;
 
-function bindSeriesTooltip(root, series, byMonth) {
-  const tip = $('.tip', root);
-  const wrap = $('.chart-wrap', root);
-  $$('.hit', root).forEach((r) => {
-    r.addEventListener('mousemove', (e) => {
-      const s = series[Number(r.dataset.i)];
-      tip.innerHTML = `<b>${byMonth ? fmtDay(s.key) : new Date(s.key + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</b>
-        <div><i class="sw s1"></i>Abertos <b>${s.opened}</b></div><div><i class="sw s2"></i>Concluídos <b>${s.closed}</b></div>`;
-      tip.hidden = false;
-      const box = wrap.getBoundingClientRect();
-      const x = e.clientX - box.left;
-      tip.style.left = `${Math.min(x + 12, box.width - tip.offsetWidth - 4)}px`;
-      tip.style.top = `${e.clientY - box.top - tip.offsetHeight - 8}px`;
-      r.classList.add('on');
+// Tooltip: qualquer elemento com data-tip dentro de .chart-wrap.
+function bindTips(root) {
+  $$('.chart-wrap', root).forEach((wrap) => {
+    const tip = $('.tip', wrap);
+    $$('[data-tip]', wrap).forEach((el) => {
+      el.addEventListener('mousemove', (e) => {
+        tip.innerHTML = el.dataset.tip;
+        tip.hidden = false;
+        const box = wrap.getBoundingClientRect();
+        const x = e.clientX - box.left;
+        tip.style.left = `${Math.max(4, Math.min(x + 12, box.width - tip.offsetWidth - 4))}px`;
+        tip.style.top = `${e.clientY - box.top - tip.offsetHeight - 10}px`;
+      });
+      el.addEventListener('mouseleave', () => (tip.hidden = true));
     });
-    r.addEventListener('mouseleave', () => ((tip.hidden = true), r.classList.remove('on')));
   });
 }
 
-// ---------- dashboards (widgets) do Painel e dos Relatórios ----------
-// Cada widget recebe o relatório (/api/reports) e um contexto; quem vê quais é escolhido por usuário.
-function techPerfWidget(r) {
-  return `<div class="card pad rep-card rep-wide"><h2>Desempenho por técnico</h2>
-    ${
-      r.byTech.length
-        ? `<div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th><th class="num">Abertos no período</th><th class="num">Concluídos no período</th><th class="num">Em aberto agora</th><th class="num">Tempo médio de resolução</th></tr></thead><tbody>
-      ${r.byTech
-        .map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.opened}</td><td class="num">${x.closed}</td><td class="num">${x.openNow}</td><td class="num">${fmtHours(x.avgHours)}</td></tr>`)
-        .join('')}</tbody></table></div>`
-        : '<div class="muted small">Sem dados no período.</div>'
-    }</div>`;
+// --- uma série (status, tempo parado, categoria, canal, clientes) ---
+function barsView(rows, empty) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  if (!rows.length || !total) return noData(empty);
+  return `<table class="bar-table"><tbody>${rows
+    .map(
+      (r) => `<tr><td class="bt-name">${r.href ? `<a href="${r.href}">${esc(r.name)}</a>` : esc(r.name)}</td>
+      <td class="bt-bar"><span style="width:${Math.max(2, (r.n / max) * 100)}%" title="${esc(r.name)}: ${r.n}"></span></td>
+      <td class="bt-n">${r.n}</td><td class="bt-pct muted">${pctOf(r.n, total)}%</td></tr>`
+    )
+    .join('')}</tbody></table>`;
+}
+function colsView(rows, empty, label) {
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  if (!rows.length || !total) return noData(empty);
+  const W = 520;
+  const H = 250;
+  const pad = { l: 32, r: 8, t: 18, b: 74 };
+  const { step, yMax } = yScale(Math.max(...rows.map((r) => r.n)));
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const base = pad.t + ih;
+  const gw = iw / rows.length;
+  const bw = Math.max(4, Math.min(30, gw - 10));
+  const y = (v) => pad.t + ih - (v / yMax) * ih;
+  let svg = gridLines(W, pad, y, step);
+  rows.forEach((r, i) => {
+    const cx = pad.l + i * gw + gw / 2;
+    const short = r.name.length > 16 ? r.name.slice(0, 15) + '…' : r.name;
+    const g = `<g class="hov-g" ${tipAttr(`<b>${esc(r.name)}</b><div>${r.n} · ${pctOf(r.n, total)}%</div>`)}>
+      <rect class="hit" x="${pad.l + i * gw}" y="${pad.t}" width="${gw}" height="${ih}"/>
+      ${colPath(cx - bw / 2, bw, y(r.n), base, 's1')}
+      ${rows.length <= 8 && r.n ? `<text class="val" x="${cx}" y="${y(r.n) - 5}" text-anchor="middle">${r.n}</text>` : ''}</g>`;
+    svg += r.href ? `<a href="${r.href}">${g}</a>` : g;
+    svg += `<text class="axis" text-anchor="end" transform="translate(${cx + 4},${base + 12}) rotate(-35)">${esc(short)}</text>`;
+  });
+  svg += `<line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${base}" y2="${base}"/>`;
+  return chartWrap(svg, W, H, label);
+}
+function tableView(rows, empty, head = 'Item') {
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  if (!rows.length || !total) return noData(empty);
+  return `<div class="table-wrap tbl-scroll"><table class="table"><thead><tr><th>${esc(head)}</th><th class="num">Qtd.</th><th class="num">%</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${r.href ? `<a href="${r.href}">${esc(r.name)}</a>` : esc(r.name)}</td><td class="num">${r.n}</td><td class="num muted">${pctOf(r.n, total)}%</td></tr>`).join('')}
+    <tr class="total"><td>Total</td><td class="num">${total}</td><td class="num"></td></tr></tbody></table></div>`;
+}
+const SINGLE_VIEWS = [['barras', 'Barras'], ['colunas', 'Colunas'], ['tabela', 'Tabela']];
+function singleWidget(title, rowsOf, opts = {}) {
+  return {
+    title,
+    views: SINGLE_VIEWS,
+    render: (r, ctx, view) => {
+      const rows = rowsOf(r);
+      if (view === 'colunas') return colsView(rows, opts.empty, title);
+      if (view === 'tabela') return tableView(rows, opts.empty, opts.head);
+      return barsView(rows, opts.empty);
+    },
+  };
 }
 
-// Técnico × status: colunas em aberto = agora; colunas de conclusão = concluídos no período.
-function matrixWidget(r, ctx) {
+// --- abertos × concluídos no tempo (2 séries) ---
+function seriesView(r, view) {
+  const series = r.series;
+  const g = granOf(r);
+  if (view === 'tabela')
+    return `<div class="table-wrap tbl-scroll"><table class="table"><thead><tr><th>${g === 'hour' ? 'Hora' : g === 'month' ? 'Mês' : 'Dia'}</th><th class="num">Abertos</th><th class="num">Concluídos</th></tr></thead><tbody>
+      ${series.map((s) => `<tr><td>${esc(fmtKeyLong(s.key, g))}</td><td class="num">${s.opened}</td><td class="num">${s.closed}</td></tr>`).join('')}
+      <tr class="total"><td>Total</td><td class="num">${series.reduce((a, s) => a + s.opened, 0)}</td><td class="num">${series.reduce((a, s) => a + s.closed, 0)}</td></tr></tbody></table></div>`;
+  const W = 920;
+  const H = 240;
+  const pad = { l: 36, r: 8, t: 12, b: 28 };
+  const { step, yMax } = yScale(Math.max(1, ...series.flatMap((s) => [s.opened, s.closed])));
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const base = pad.t + ih;
+  const gw = iw / series.length;
+  const bw = Math.max(2, Math.min(18, (gw - 6) / 2));
+  const y = (v) => pad.t + ih - (v / yMax) * ih;
+  const labelEvery = Math.ceil(series.length / 15);
+  const cx = (i) => pad.l + i * gw + gw / 2;
+  let svg = gridLines(W, pad, y, step);
+  if (view === 'linhas') {
+    const line = (k, cls) => `<polyline class="ln ${cls}" points="${series.map((s, i) => `${cx(i)},${y(s[k])}`).join(' ')}"/>`;
+    svg += line('opened', 's1') + line('closed', 's2');
+  }
+  series.forEach((s, i) => {
+    const tip = `<b>${esc(fmtKeyLong(s.key, g))}</b><div><i class="sw s1"></i>Abertos <b>${s.opened}</b></div><div><i class="sw s2"></i>Concluídos <b>${s.closed}</b></div>`;
+    let marks;
+    if (view === 'linhas')
+      marks = `<line class="xh hov" x1="${cx(i)}" x2="${cx(i)}" y1="${pad.t}" y2="${base}"/>
+        <circle class="dot s1 hov" cx="${cx(i)}" cy="${y(s.opened)}" r="4"/><circle class="dot s2 hov" cx="${cx(i)}" cy="${y(s.closed)}" r="4"/>`;
+    else {
+      const x0 = pad.l + i * gw + (gw - (bw * 2 + 2)) / 2;
+      marks = colPath(x0, bw, y(s.opened), base, 's1') + colPath(x0 + bw + 2, bw, y(s.closed), base, 's2');
+    }
+    svg += `<g class="hov-g" ${tipAttr(tip)}><rect class="hit" x="${pad.l + i * gw}" y="${pad.t}" width="${gw}" height="${ih}"/>${marks}</g>`;
+    if (i % labelEvery === 0) svg += `<text class="axis" x="${cx(i)}" y="${H - 8}" text-anchor="middle">${fmtKey(s.key, g)}</text>`;
+  });
+  svg += `<line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${base}" y2="${base}"/>`;
+  return chartWrap(svg, W, H, `Tickets abertos e concluídos por ${GRAN_TEXT[g]}`);
+}
+const seriesLegend = (r) => {
+  const sum = (k) => r.series.reduce((a, s) => a + s[k], 0);
+  return `<div class="legend"><span><i class="sw s1"></i>Abertos <b>${sum('opened')}</b></span><span><i class="sw s2"></i>Concluídos <b>${sum('closed')}</b></span></div>`;
+};
+
+// --- por técnico ---
+function techView(r, view) {
+  if (!r.byTech.length) return noData();
+  if (view === 'barras') {
+    const max = Math.max(1, ...r.byTech.flatMap((x) => [x.opened, x.closed]));
+    const w = (n) => (n ? Math.max(2, (n / max) * 100) : 0);
+    return `<table class="bar-table tech-bars"><tbody>${r.byTech
+      .map(
+        (x) => `<tr><td class="bt-name"><b>${esc(x.name)}</b><div class="muted small">${x.openNow} em aberto · ${fmtHours(x.avgHours)}</div></td>
+        <td class="bt-bar"><span class="s1" style="width:${w(x.opened)}%" title="Abertos: ${x.opened}"></span><span class="s2" style="width:${w(x.closed)}%" title="Concluídos: ${x.closed}"></span></td>
+        <td class="bt-n"><div>${x.opened}</div><div>${x.closed}</div></td></tr>`
+      )
+      .join('')}</tbody></table>`;
+  }
+  return `<div class="table-wrap"><table class="table"><thead><tr><th>Técnico</th><th class="num">Abertos no período</th><th class="num">Concluídos no período</th><th class="num">Em aberto agora</th><th class="num">Tempo médio de resolução</th></tr></thead><tbody>
+    ${r.byTech
+      .map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.opened}</td><td class="num">${x.closed}</td><td class="num">${x.openNow}</td><td class="num">${fmtHours(x.avgHours)}</td></tr>`)
+      .join('')}</tbody></table></div>`;
+}
+
+// --- técnico × status: colunas em aberto = agora; colunas de conclusão = concluídos no período ---
+// No mapa de calor a intensidade (um tom só) segue a quantidade; aberto e concluído têm escalas próprias.
+function matrixView(r, ctx, view) {
+  if (!r.matrix.length) return noData('Sem dados.');
   const open = S.meta.statuses.filter((s) => !s.closed);
   const closed = S.meta.statuses.filter((s) => s.closed);
+  const heat = view === 'calor';
+  const maxOpen = Math.max(1, ...r.matrix.flatMap((row) => open.map((s) => row.counts[s.key] || 0)));
+  const maxClosed = Math.max(1, ...r.matrix.flatMap((row) => closed.map((s) => row.counts[s.key] || 0)));
   const cell = (row, s) => {
     const n = row.counts[s.key] || 0;
-    if (!n) return '<td class="num"><span class="muted">0</span></td>';
+    let style = '';
+    if (heat && n) {
+      const p = Math.round(12 + 78 * (n / (s.closed ? maxClosed : maxOpen)));
+      style = ` style="background:color-mix(in srgb, var(--series-1) ${p}%, transparent)${p > 55 ? ';color:#fff' : ''}"`;
+    }
+    if (!n) return `<td class="num${heat ? ' heat' : ''}"><span class="muted">0</span></td>`;
     const href = s.closed ? null : `#/tickets?assignee=${row.id ?? 'none'}&status=${s.key}`;
-    return `<td class="num">${href ? `<a href="${href}"><b>${n}</b></a>` : `<b>${n}</b>`}</td>`;
+    return `<td class="num${heat ? ' heat' : ''}"${style}>${href ? `<a href="${href}"><b>${n}</b></a>` : `<b>${n}</b>`}</td>`;
   };
   const head = (s) => `<th class="num"><span class="prio" style="--c:${s.color}">${esc(s.label)}</span></th>`;
-  return `<div class="card pad rep-card rep-wide"><h2>Tickets por técnico × status</h2>
-    ${
-      r.matrix.length
-        ? `<div class="table-wrap"><table class="table matrix"><thead><tr><th>Técnico</th>${open.map(head).join('')}<th class="num">Total em aberto</th>${closed.map(head).join('')}</tr></thead><tbody>
-      ${r.matrix
-        .map((row) => {
-          const total = open.reduce((n, s) => n + (row.counts[s.key] || 0), 0);
-          return `<tr><td><b>${esc(row.name)}</b></td>${open.map((s) => cell(row, s)).join('')}
-            <td class="num sep-col">${total ? `<a href="#/tickets?assignee=${row.id ?? 'none'}&open=1"><b>${total}</b></a>` : '<span class="muted">0</span>'}</td>
-            ${closed.map((s) => cell(row, s)).join('')}</tr>`;
-        })
-        .join('')}</tbody></table></div>
-      <div class="muted small" style="margin-top:6px">Status em aberto: situação atual. ${closed.map((s) => esc(s.label)).join(' e ')}: concluídos em ${esc(ctx.period || 'período')}.</div>`
-        : '<div class="muted small">Sem dados.</div>'
-    }</div>`;
+  return `<div class="table-wrap"><table class="table matrix${heat ? ' heatmap' : ''}"><thead><tr><th>Técnico</th>${open.map(head).join('')}<th class="num">Total em aberto</th>${closed.map(head).join('')}</tr></thead><tbody>
+    ${r.matrix
+      .map((row) => {
+        const total = open.reduce((n, s) => n + (row.counts[s.key] || 0), 0);
+        return `<tr><td><b>${esc(row.name)}</b></td>${open.map((s) => cell(row, s)).join('')}
+          <td class="num sep-col">${total ? `<a href="#/tickets?assignee=${row.id ?? 'none'}&open=1"><b>${total}</b></a>` : '<span class="muted">0</span>'}</td>
+          ${closed.map((s) => cell(row, s)).join('')}</tr>`;
+      })
+      .join('')}</tbody></table></div>
+    <div class="muted small" style="margin-top:6px">Status em aberto: situação atual. ${closed.map((s) => esc(s.label)).join(' e ')}: concluídos em ${esc(ctx.period || 'período')}.</div>`;
 }
+const heatLegend = (r, view) =>
+  view === 'calor'
+    ? `<div class="legend heat-legend">Menos ${[12, 31, 51, 70, 90].map((p) => `<i class="sw" style="background:color-mix(in srgb, var(--series-1) ${p}%, transparent)"></i>`).join('')} Mais</div>`
+    : '';
 
+// ---------- dashboards (widgets) do Painel e dos Relatórios ----------
+// Cada widget recebe o relatório (/api/reports), um contexto e o formato escolhido;
+// quais aparecem, em que ordem e em que formato é escolhido por usuário.
 const WIDGETS = {
-  serie: { title: 'Abertos × concluídos (gráfico)', render: (r) => seriesChart(r.series, r.byMonth), after: (root, r) => bindSeriesTooltip(root, r.series, r.byMonth) },
-  matriz: { title: 'Tickets por técnico × status', render: matrixWidget },
-  tecnico: { title: 'Desempenho por técnico', render: techPerfWidget },
-  status: {
-    title: 'Em aberto agora, por status',
-    render: (r) => barTable('Em aberto agora, por status', r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}` })), { empty: 'Nenhum ticket em aberto.' }),
+  serie: {
+    label: 'Abertos × concluídos no tempo',
+    title: (r) => `Abertos × concluídos por ${GRAN_TEXT[granOf(r)]}`,
+    wide: true,
+    views: [['colunas', 'Colunas'], ['linhas', 'Linhas'], ['tabela', 'Tabela']],
+    legend: (r, view) => (view === 'tabela' ? '' : seriesLegend(r)),
+    render: (r, ctx, view) => seriesView(r, view),
   },
-  aging: {
-    title: 'Em aberto: tempo sem movimentação',
-    render: (r) =>
-      barTable('Em aberto: tempo sem movimentação', r.aging.map((a) => ({ name: a.label, n: a.n, href: a.minDays ? `#/encerramento?days=${a.minDays}` : null })), { empty: 'Nenhum ticket em aberto.' }),
+  matriz: {
+    title: 'Tickets por técnico × status',
+    wide: true,
+    views: [['tabela', 'Tabela'], ['calor', 'Mapa de calor']],
+    legend: heatLegend,
+    render: matrixView,
   },
-  categoria: { title: 'Abertos por categoria › subcategoria', render: (r) => barTable('Abertos por categoria › subcategoria', r.byCategory) },
-  canal: { title: 'Abertos por canal', render: (r) => barTable('Abertos por canal', r.byChannel) },
-  clientes: { title: 'Clientes com mais tickets abertos', render: (r) => barTable('Clientes com mais tickets abertos', r.byClient) },
+  tecnico: {
+    title: 'Desempenho por técnico',
+    wide: true,
+    views: [['tabela', 'Tabela'], ['barras', 'Barras']],
+    legend: (r, view) => (view === 'barras' ? '<div class="legend"><span><i class="sw s1"></i>Abertos</span><span><i class="sw s2"></i>Concluídos</span></div>' : ''),
+    render: (r, ctx, view) => techView(r, view),
+  },
+  status: singleWidget('Em aberto agora, por status', (r) => r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}` })), {
+    empty: 'Nenhum ticket em aberto.',
+    head: 'Status',
+  }),
+  aging: singleWidget('Em aberto: tempo sem movimentação', (r) => r.aging.map((a) => ({ name: a.label, n: a.n, href: a.minDays ? `#/encerramento?days=${a.minDays}` : null })), {
+    empty: 'Nenhum ticket em aberto.',
+    head: 'Sem movimentação',
+  }),
+  categoria: singleWidget('Abertos por categoria › subcategoria', (r) => r.byCategory, { head: 'Categoria' }),
+  canal: singleWidget('Abertos por canal', (r) => r.byChannel, { head: 'Canal' }),
+  clientes: singleWidget('Clientes com mais tickets abertos', (r) => r.byClient, { head: 'Cliente' }),
   recentes: {
     title: 'Em aberto — atualizados recentemente',
-    render: (r, ctx) => `<div class="card rep-wide"><div class="head" style="padding:14px 16px 0"><h2>Em aberto — atualizados recentemente</h2></div>${ticketTable((ctx.recent || []).slice(0, 15))}</div>`,
+    bare: true,
+    render: (r, ctx) => `<div class="card rep-wide" data-wid="recentes"><div class="head" style="padding:14px 16px 0"><h2>Em aberto — atualizados recentemente</h2></div>${ticketTable((ctx.recent || []).slice(0, 15))}</div>`,
   },
 };
 const DEFAULT_WIDGETS = {
@@ -1273,48 +1457,105 @@ const DEFAULT_WIDGETS = {
 };
 // "Atualizados recentemente" só faz sentido no Painel (lista ao vivo, sem período).
 const widgetsFor = (page) => Object.keys(WIDGETS).filter((id) => page === 'painel' || id !== 'recentes');
+const widgetLabel = (id) => WIDGETS[id].label || WIDGETS[id].title;
+function viewOf(id, views) {
+  const w = WIDGETS[id];
+  if (!w.views) return null;
+  const v = views && views[id];
+  return w.views.some(([k]) => k === v) ? v : w.views[0][0];
+}
 
 async function loadWidgetPrefs(page) {
   try {
-    const { widgets } = await api('GET', `/api/prefs/${page}`);
-    if (Array.isArray(widgets)) return widgets.filter((w) => widgetsFor(page).includes(w));
-  } catch {}
-  return DEFAULT_WIDGETS[page];
+    const { widgets, views } = await api('GET', `/api/prefs/${page}`);
+    return { widgets: Array.isArray(widgets) ? widgets.filter((w) => widgetsFor(page).includes(w)) : DEFAULT_WIDGETS[page], views: views || {} };
+  } catch {
+    return { widgets: DEFAULT_WIDGETS[page], views: {} };
+  }
+}
+
+function widgetHtml(id, report, ctx) {
+  const w = WIDGETS[id];
+  if (w.bare) return w.render(report, ctx);
+  const view = viewOf(id, ctx.views);
+  const title = typeof w.title === 'function' ? w.title(report) : w.title;
+  const seg =
+    w.views.length > 1
+      ? `<div class="seg no-print" role="group" aria-label="Formato do gráfico">${w.views
+          .map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${k === view}"${k === view ? ' class="on"' : ''}>${l}</button>`)
+          .join('')}</div>`
+      : '';
+  return `<div class="card pad rep-card${w.wide ? ' rep-wide' : ''}" data-wid="${id}">
+    <div class="chart-head"><h2>${esc(title)}</h2><div class="w-tools">${w.legend ? w.legend(report, view) : ''}${seg}</div></div>
+    ${w.render(report, ctx, view)}</div>`;
 }
 
 function renderWidgets(box, ids, report, ctx) {
   box.innerHTML = ids.length
-    ? ids.map((id) => WIDGETS[id].render(report, ctx)).join('')
+    ? ids.map((id) => widgetHtml(id, report, ctx)).join('')
     : '<div class="card pad rep-wide muted">Nenhum dashboard selecionado. Use "Personalizar" para escolher.</div>';
-  for (const id of ids) if (WIDGETS[id].after) WIDGETS[id].after(box, report);
+  bindWidgets(box, report, ctx);
 }
 
-// Escolha e ordem dos dashboards (salvo no servidor, por usuário).
-function customizeWidgets(page, current, after) {
+// Troca de formato direto no card: redesenha só ele e salva a escolha.
+function bindWidgets(root, report, ctx) {
+  bindTips(root);
+  $$('[data-view]', root).forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const card = b.closest('[data-wid]');
+        const id = card.dataset.wid;
+        ctx.views = { ...ctx.views, [id]: b.dataset.view };
+        const tmp = document.createElement('div');
+        tmp.innerHTML = widgetHtml(id, report, ctx);
+        const fresh = tmp.firstElementChild;
+        card.replaceWith(fresh);
+        bindWidgets(fresh, report, ctx);
+        $(`[data-view="${b.dataset.view}"]`, fresh).focus();
+        try {
+          await api('PUT', `/api/prefs/${ctx.page}`, { views: ctx.views });
+        } catch (err) {
+          fail(err);
+        }
+      })
+  );
+}
+
+// Escolha, ordem e formato dos dashboards (salvo no servidor, por usuário).
+function customizeWidgets(page, prefs, after) {
   const all = widgetsFor(page);
+  const current = prefs.widgets;
+  const views = { ...prefs.views };
   let order = [...current, ...all.filter((id) => !current.includes(id))];
   const on = new Set(current);
   const draw = (form) => {
     $('#wList', form).innerHTML = order
-      .map(
-        (id, i) => `<div class="cat-row"><label class="check"><input type="checkbox" data-w="${id}" ${on.has(id) ? 'checked' : ''}> ${esc(WIDGETS[id].title)}</label>
-        <span class="cat-tools"><button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button><button type="button" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} title="Descer">↓</button></span></div>`
-      )
+      .map((id, i) => {
+        const w = WIDGETS[id];
+        const pick =
+          w.views && w.views.length > 1
+            ? `<select data-v="${id}" aria-label="Formato de ${esc(widgetLabel(id))}">${opts(w.views, viewOf(id, views))}</select>`
+            : '';
+        return `<div class="cat-row"><label class="check"><input type="checkbox" data-w="${id}" ${on.has(id) ? 'checked' : ''}> ${esc(widgetLabel(id))}</label>
+        <span class="cat-tools">${pick}<button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button><button type="button" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} title="Descer">↓</button></span></div>`;
+      })
       .join('');
     $$('[data-w]', form).forEach((c) => (c.onchange = () => (c.checked ? on.add(c.dataset.w) : on.delete(c.dataset.w))));
+    $$('[data-v]', form).forEach((s) => (s.onchange = () => (views[s.dataset.v] = s.value)));
     const swap = (i, j) => (([order[i], order[j]] = [order[j], order[i]]), draw(form));
     $$('[data-up]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1)));
     $$('[data-down]', form).forEach((b) => (b.onclick = () => swap(+b.dataset.down, +b.dataset.down + 1)));
   };
   const form = dialog(
     `<h2>Personalizar ${page === 'painel' ? 'o Painel' : 'os Relatórios'}</h2>
-     <p class="muted small" style="margin-top:-6px">Marque os dashboards que quer ver e ajuste a ordem. Vale só para você.</p>
-     <div id="wList"></div>
+     <p class="muted small" style="margin-top:-6px">Marque os dashboards que quer ver, escolha o formato e ajuste a ordem. Vale só para você.
+       O formato também pode ser trocado direto no gráfico.</p>
+     <div id="wList" class="w-list"></div>
      <div class="actions" style="margin-top:14px;justify-content:space-between">
        <button type="button" class="btn ghost" id="wReset">Restaurar padrão</button>
        <span><button type="button" class="btn ghost" data-close>Cancelar</button> <button class="btn" type="submit">Salvar</button></span></div>`,
     async () => {
-      await api('PUT', `/api/prefs/${page}`, { widgets: order.filter((id) => on.has(id)) });
+      await api('PUT', `/api/prefs/${page}`, { widgets: order.filter((id) => on.has(id)), views });
       toast('Dashboards atualizados.');
       after();
     }
@@ -1335,10 +1576,10 @@ async function pageReports(main, params) {
   const [from, to] = preset === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : periodRange(preset);
   const assignee = params.get('assignee') || '';
   const q = withSector(new URLSearchParams({ from, to, ...(assignee ? { assignee } : {}) }));
-  const [r, widgets] = await Promise.all([api('GET', '/api/reports?' + q), loadWidgetPrefs('relatorios')]);
+  const [r, prefs] = await Promise.all([api('GET', '/api/reports?' + q), loadWidgetPrefs('relatorios')]);
   const t = r.totals;
   const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
-  const periodLabel = preset === 'custom' ? `${fmtDay(from)} a ${fmtDay(to)}` : { hoje: 'hoje', '7d': 'últimos 7 dias', '30d': 'últimos 30 dias', mes: 'este mês', mes_ant: 'mês passado' }[preset];
+  const periodLabel = preset === 'custom' ? `${fmtDay(from)} a ${fmtDay(to)}` : PERIOD_TEXT[preset];
   main.innerHTML = `
     <div class="head"><h1>Relatórios <span class="muted small">· ${esc(sectorLabel)}</span></h1>
       <div class="actions no-print"><button class="btn ghost" id="customize">Personalizar</button><a class="btn ghost" href="/api/export.csv?${q}">Exportar tickets do período (CSV)</a><button class="btn ghost" id="repPrint">Imprimir</button></div></div>
@@ -1367,8 +1608,9 @@ async function pageReports(main, params) {
     <div class="rep-grid" id="widgets"></div>
     <p class="muted small no-print">"Em aberto" e "tempo sem movimentação" mostram a situação atual (não dependem do período). Clique numa faixa de tempo para ir ao encerramento em lote.</p>`;
 
-  renderWidgets($('#widgets'), widgets, r, { period: periodLabel });
-  $('#customize').onclick = () => customizeWidgets('relatorios', widgets, () => route());
+  const ctx = { period: periodLabel, page: 'relatorios', views: prefs.views };
+  renderWidgets($('#widgets'), prefs.widgets, r, ctx);
+  $('#customize').onclick = () => customizeWidgets('relatorios', { widgets: prefs.widgets, views: ctx.views }, () => route());
   const form = $('#repForm');
   const syncDates = () => {
     const range = periodRange(form.p.value);
