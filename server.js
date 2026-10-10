@@ -333,6 +333,27 @@ app.get('/api/reports', requireAdmin, wrap(async (req, res) => {
   res.json(await reports.report({ from, to, assignee, sector: sectorScope(req) }));
 }));
 
+// Dashboards escolhidos por usuário (Painel e Relatórios): lista ordenada de ids de widgets.
+const PREF_PAGES = ['painel', 'relatorios'];
+const WIDGET_IDS = ['serie', 'matriz', 'tecnico', 'status', 'aging', 'categoria', 'canal', 'clientes', 'recentes'];
+app.get('/api/prefs/:page', wrap(async (req, res) => {
+  if (!PREF_PAGES.includes(req.params.page)) throw fail(404, 'Página inválida.');
+  const raw = await db.getSetting(`prefs:${req.user.id}:${req.params.page}`);
+  res.json({ widgets: raw ? JSON.parse(raw) : null });
+}));
+app.put('/api/prefs/:page', wrap(async (req, res) => {
+  if (!PREF_PAGES.includes(req.params.page)) throw fail(404, 'Página inválida.');
+  const list = req.body && req.body.widgets;
+  if (list === null) {
+    await db.all('DELETE FROM settings WHERE key = ?', [`prefs:${req.user.id}:${req.params.page}`]);
+    return res.json({ ok: true });
+  }
+  if (!Array.isArray(list)) throw fail(400, 'Lista inválida.');
+  const clean = [...new Set(list.filter((w) => WIDGET_IDS.includes(w)))];
+  await db.setSetting(`prefs:${req.user.id}:${req.params.page}`, JSON.stringify(clean));
+  res.json({ ok: true });
+}));
+
 app.get('/api/admin/bulk/preview', requireAdmin, wrap(async (req, res) => {
   res.json(
     await tickets.bulkPreview({

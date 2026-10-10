@@ -28,9 +28,14 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 
 ### Gestão (administradores)
 
+- **Painel com dashboards**: além dos indicadores do topo, o administrador vê os gráficos já na tela inicial,
+  com período próprio (hoje, 7 dias, 30 dias, este mês).
 - **Relatórios**: período (hoje, 7/30 dias, mês atual/anterior ou personalizado), setor e técnico. Abertos ×
   concluídos (remoto × visita técnica), em aberto agora, tempo médio/mediano de resolução, gráfico por dia/mês,
-  por técnico, categoria, canal, clientes, em aberto por status e por tempo sem movimentação. Imprimir e CSV.
+  desempenho por técnico, tickets por técnico × status, categoria, canal, clientes, em aberto por status e por
+  tempo sem movimentação. Imprimir e CSV.
+- **Personalizar** (no Painel e nos Relatórios): cada administrador escolhe quais dashboards aparecem e em que
+  ordem; a escolha fica salva no usuário. "Restaurar padrão" volta ao conjunto original.
 - **Encerramento em lote**: escolhe os status (Em análise, Pendente e Aguardando visita técnica pré-marcados;
   Qualidade/Desenvolvimento desmarcados), dias sem movimentação e técnico; confere a lista, desmarca o que não
   deve fechar e encerra como Concluído ou Visita técnica concluída, com motivo registrado no histórico e no card.
