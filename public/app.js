@@ -435,9 +435,9 @@ async function pageDashboard(main) {
       }</div></div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Abertos hoje</div><div class="n">${stats.today}</div></div>
-      <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">Em aberto (todos)</div><div class="n">${open}</div></a>
+      <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">${admin ? 'Em aberto (todos)' : 'Em aberto'}</div><div class="n">${open}</div></a>
       <a class="card kpi" href="#/tickets?assignee=me&open=1" style="color:inherit"><div class="l">Meus em aberto</div><div class="n">${stats.mine}</div></a>
-      <a class="card kpi" href="#/tickets?assignee=none&open=1" style="color:inherit"><div class="l">Sem responsável</div><div class="n">${stats.unassigned}</div></a>
+      ${admin ? `<a class="card kpi" href="#/tickets?assignee=none&open=1" style="color:inherit"><div class="l">Sem responsável</div><div class="n">${stats.unassigned}</div></a>` : ''}
     </div>
     <div class="status-tiles">
       ${S.meta.statuses
@@ -663,7 +663,7 @@ async function pageNewTicket(main) {
           <div class="field"><label>Prioridade *</label><select name="priority" required>${prioOpts('media')}</select></div></div>
         <div class="row"><div class="field"><label>Categoria *</label><select name="category" required>${categoryOpts(sectorId, '')}</select></div>
           <div class="field"><label>Subcategoria *</label><select name="subcategory"></select></div></div>
-        <div class="field"><label>Status inicial *</label><select name="status" required>${statusOpts('em_analise')}</select></div>
+        <div class="field"><label>Status *</label><select name="status" required>${statusOpts('em_analise')}</select></div>
         <div id="peopleBox"></div>
         <div class="actions"><a class="btn ghost" href="#/tickets">Cancelar</a><button class="btn" type="submit">Abrir ticket</button></div>
       </div>
@@ -722,6 +722,24 @@ async function pageNewTicket(main) {
 }
 
 // ---------- detalhe do ticket ----------
+// Para agentes as propriedades são só leitura: depois de salvo, só a gestão altera status, responsável etc.
+function agentProps(t) {
+  const row = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
+  return `<div class="card pad">
+    <h3>Propriedades</h3>
+    <dl class="kv">
+      ${row('Título', esc(t.title))}
+      ${row('ID sessão', `<span class="mono">${esc(t.session_id || '—')}</span>`)}
+      ${row('Status', badge(t.status))}
+      ${row('Prioridade', prio(t.priority))}
+      ${row('Categoria', esc([t.category, t.subcategory].filter(Boolean).join(' › ') || '—'))}
+      ${row('Responsável', esc(t.assignee_name || 'Sem responsável'))}
+    </dl>
+    <div class="muted small" style="margin-top:10px">Você pode editar a descrição (✎ Editar), registrar o atendimento e incluir anexos.
+      Status, responsável e os demais campos são alterados pela gestão.</div>
+  </div>`;
+}
+
 async function pageTicket(main, number) {
   setNav('');
   const t = await api('GET', `/api/tickets/${number}`);
@@ -770,13 +788,14 @@ async function pageTicket(main, number) {
           <div class="bar">
             <label class="check"><input type="checkbox" name="internal" value="1"> Nota interna</label>
             <span class="grow"></span>
-            <label class="check">Mover para <select name="status">${statusOpts('', 'manter status atual')}</select></label>
+            ${admin ? `<label class="check">Mover para <select name="status">${statusOpts('', 'manter status atual')}</select></label>` : ''}
             <button class="btn" type="submit">Registrar</button>
           </div>
         </form>
       </div>
       <aside class="side-panel">
-        <form class="card pad" id="propForm">
+        ${admin ? '' : agentProps(t)}
+        <form class="card pad" id="propForm" ${admin ? '' : 'hidden'}>
           <h3>Propriedades</h3>
           <div class="field"><label>Título</label><input name="title" value="${esc(t.title)}"></div>
           <div class="field"><label>ID sessão (LogMeIn)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>
