@@ -38,6 +38,12 @@ const requireAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : r
 
 // Setor visível: agente sempre o próprio; administrador o pedido em ?sector= (ou todos).
 const sectorScope = (req) => (req.user.role === 'admin' ? Number(req.query.sector) || null : Number(req.user.sector_id));
+// Tickets visíveis: administradores filtram por setor; agentes veem só os que abriram ou de que são responsáveis.
+function ticketScope(req, alias = 't.') {
+  if (req.user.role !== 'admin') return { sql: `(${alias}created_by = ? OR ${alias}assignee_id = ?)`, params: [req.user.id, req.user.id] };
+  const sector = sectorScope(req);
+  return sector ? { sql: `${alias}sector_id = ?`, params: [sector] } : null;
+}
 
 // Carrega o ticket da rota garantindo que o usuário pode acessá-lo.
 async function ticketFor(req) {
@@ -275,8 +281,8 @@ app.get('/api/tickets', wrap(async (req, res) => {
   const where = [];
   const params = [];
   const { status, priority, assignee, client, q, open } = req.query;
-  const sector = sectorScope(req);
-  if (sector) where.push('t.sector_id = ?') && params.push(sector);
+  const scope = ticketScope(req);
+  if (scope) where.push(scope.sql) && params.push(...scope.params);
   if (status) where.push('t.status = ?') && params.push(status);
   if (open === '1') where.push(`t.status NOT IN (${CLOSED_SQL})`);
   if (priority) where.push('t.priority = ?') && params.push(priority);
@@ -301,9 +307,9 @@ app.get('/api/tickets', wrap(async (req, res) => {
 }));
 
 app.get('/api/tickets/stats', wrap(async (req, res) => {
-  const sector = sectorScope(req);
-  const sw = sector ? ' AND sector_id = ?' : '';
-  const sp = sector ? [sector] : [];
+  const scope = ticketScope(req, '');
+  const sw = scope ? ` AND ${scope.sql}` : '';
+  const sp = scope ? scope.params : [];
   const rows = await db.all(`SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE 1 = 1${sw} GROUP BY status`, sp);
   const mine = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id = ? AND status NOT IN (${CLOSED_SQL})${sw}`, [req.user.id, ...sp]);
   const unassigned = await db.one(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets WHERE assignee_id IS NULL AND status NOT IN (${CLOSED_SQL})${sw}`, sp);
@@ -445,7 +451,7 @@ app.post('/api/tickets/:number/trello', wrap(async (req, res) => {
 }));
 
 app.get('/api/attachments/:id', wrap(async (req, res) => {
-  const owner = await db.one('SELECT t.sector_id FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
+  const owner = await db.one('SELECT t.sector_id, t.created_by, t.assignee_id FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
   if (!owner || !tickets.canAccess(req.user, owner)) throw fail(404, 'Anexo não encontrado.');
   let a;
   try {
@@ -462,11 +468,11 @@ app.get('/api/attachments/:id', wrap(async (req, res) => {
 }));
 
 app.get('/api/export.csv', wrap(async (req, res) => {
-  const sector = sectorScope(req);
+  const scope = ticketScope(req);
   // Filtros opcionais: período de abertura (from/to, AAAA-MM-DD, horário de Brasília) e responsável.
   const exportWhere = [];
   const exportParams = [];
-  if (sector) exportWhere.push('t.sector_id = ?') && exportParams.push(sector);
+  if (scope) exportWhere.push(scope.sql) && exportParams.push(...scope.params);
   const { from, to, assignee } = req.query;
   if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) exportWhere.push('t.created_at >= ?') && exportParams.push(new Date(`${from}T00:00:00-03:00`).toISOString());
   if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) exportWhere.push('t.created_at <= ?') && exportParams.push(new Date(`${to}T23:59:59.999-03:00`).toISOString());

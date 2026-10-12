@@ -19,8 +19,16 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 
 ### Setores (ex.: Suporte Técnico e Suporte Fiscal)
 
-- Cada ticket pertence a um **setor** e cada agente a um setor. O agente vê **só a fila, o painel e os tickets do
-  próprio setor**; administradores escolhem o setor no menu lateral (ou "Todos os setores").
+- Cada ticket pertence a um **setor** e cada agente a um setor. Administradores escolhem o setor no menu lateral
+  (ou "Todos os setores") e veem e editam todos os tickets.
+
+### O que o agente vê e edita
+
+- O agente vê **somente os tickets que abriu ou de que é responsável**. Os tickets dos outros agentes não aparecem para ele.
+- Ao abrir o ticket ele escolhe status, categoria, prioridade etc. **Depois de salvo**, ele só pode **editar a descrição**,
+  **registrar o atendimento** (andamentos e notas internas) e **incluir anexos**. Status, responsável, título, ID sessão,
+  categoria e prioridade passam a ser alterados apenas por administradores.
+- Se um administrador trocar o responsável, quem abriu continua vendo o ticket e o novo responsável passa a ver também.
 - Cada setor tem **seu quadro no Trello** (Configurações → Quadros) e **suas categorias**.
 - Clientes, login e numeração `AAAAMMDDNNNN` são compartilhados (sem números repetidos entre setores).
 - Administradores podem **transferir** um ticket de setor (o card muda de quadro junto).
