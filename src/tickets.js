@@ -210,8 +210,9 @@ async function createTrelloCard(number) {
   }, sid);
 }
 
-// Agentes só acessam tickets do próprio setor; administradores acessam todos.
-const canAccess = (user, t) => user.role === 'admin' || Number(t.sector_id) === Number(user.sector_id);
+// Agentes só acessam os tickets que abriram ou dos quais são responsáveis; administradores acessam todos.
+const canAccess = (user, t) =>
+  user.role === 'admin' || Number(t.created_by) === Number(user.id) || Number(t.assignee_id) === Number(user.id);
 
 function commentText(userName, type, internal, body, createdAt) {
   const kind = type === 'sistema' ? '⚙️ Sistema' : internal ? '🔒 Nota interna' : '💬 Registro de atendimento';
@@ -320,6 +321,8 @@ async function changeStatus(t, newStatus, user) {
 async function addAction(number, { body, internal, status }, files, user) {
   const t = await getTicket(number);
   if (!t) throw fail(404, 'Ticket não encontrado.');
+  // Depois de salvo, só administradores mudam o status.
+  if (status && user.role !== 'admin') throw fail(403, 'Apenas administradores podem alterar o status do ticket.');
   const text = String(body || '').trim();
   if (!text && !(files || []).length && !status) throw fail(400, 'Escreva o registro ou anexe um arquivo.');
 
@@ -350,6 +353,12 @@ async function addAction(number, { body, internal, status }, files, user) {
 async function updateTicket(number, fields, user) {
   const t = await getTicket(number);
   if (!t) throw fail(404, 'Ticket não encontrado.');
+  // Agentes só editam a descrição depois de salvo; o resto (status, responsável, categoria…) é da gestão.
+  if (user.role !== 'admin') {
+    const others = Object.keys(fields || {}).filter((k) => k !== 'description');
+    if (others.length) throw fail(403, 'Apenas administradores podem alterar esses campos. O agente edita somente a descrição do ticket.');
+    fields = { description: fields.description };
+  }
   const changes = [];
   const sets = [];
   const params = [];
