@@ -50,6 +50,12 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   rankings (status, tempo parado, categoria, canal, clientes) em barras, colunas ou tabela; desempenho por técnico
   em tabela ou barras; técnico × status em tabela ou mapa de calor.
 
+### Tema claro e escuro
+
+O botão ☀/☾ na barra superior alterna entre tema claro e escuro, e em **Meu perfil → Aparência** há também a opção
+**Automático**, que segue o tema do sistema (Windows, celular). A escolha fica guardada no navegador. A impressão sai
+sempre em tema claro.
+
 ### Menu lateral retrátil
 
 O botão ☰ no topo recolhe o menu para uma faixa só com ícones (o nome aparece ao passar o mouse) e o expande de
