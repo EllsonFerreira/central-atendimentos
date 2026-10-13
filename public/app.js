@@ -260,6 +260,8 @@ const ICONS = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.5c1.3-2 3.2-3 5.5-3s4.2 1 5.5 3"/>',
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   widen: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
   narrow: '<path d="M2 12h7M15 12h7M6 8l4 4-4 4M18 8l-4 4 4 4"/>',
 };
@@ -298,6 +300,38 @@ function toggleSide() {
   applySide();
 }
 window.addEventListener('resize', applySide);
+
+// Tema: "auto" segue o sistema; "light"/"dark" ficam fixos (lembrado neste navegador).
+const THEME_KEY = 'ca_theme';
+const THEMES = [['auto', 'Automático (segue o sistema)'], ['light', 'Claro'], ['dark', 'Escuro']];
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function themePref() {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' ? t : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+const isDark = () => (themePref() === 'auto' ? darkQuery.matches : themePref() === 'dark');
+function setTheme(pref) {
+  try {
+    if (pref === 'auto') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, pref);
+  } catch {}
+  if (pref === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', pref);
+  updateThemeButton();
+}
+function updateThemeButton() {
+  const b = $('#themeToggle');
+  if (!b) return;
+  const dark = isDark();
+  b.innerHTML = ic(dark ? 'sun' : 'moon');
+  b.title = dark ? 'Usar tema claro' : 'Usar tema escuro';
+  b.setAttribute('aria-label', b.title);
+}
+darkQuery.addEventListener('change', updateThemeButton);
 window.addEventListener('hashchange', () => $('.shell') && $('.shell').classList.remove('open'));
 
 function renderShell() {
@@ -340,12 +374,16 @@ function renderShell() {
           <button type="button" class="icon-btn" id="sideToggle" aria-controls="side" aria-label="Mostrar ou ocultar o menu">${ic('menu')}</button>
           <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, ID sessão, título, cliente ou solicitante…"></form>
           <span class="grow"></span>
+          <button type="button" class="icon-btn" id="themeToggle"></button>
           <a class="btn" href="#/novo">+ Novo ticket</a>
         </header>
         <section id="main"></section>
       </div>
     </div>`;
   $('#sideToggle').onclick = toggleSide;
+  // As cores vêm de variáveis CSS: a troca vale na hora, sem redesenhar (não perde o que está sendo digitado).
+  $('#themeToggle').onclick = () => setTheme(isDark() ? 'light' : 'dark');
+  updateThemeButton();
   $('#sideBackdrop').onclick = () => $('.shell').classList.remove('open');
   applySide();
   $('#logout').onclick = async (e) => {
@@ -1138,7 +1176,7 @@ function renderImportMapping(box, { headers, data }) {
       });
       $('#impProgress').textContent = '';
       await refreshRefs();
-      $('#impResult').innerHTML = `<div class="card pad" style="margin-top:14px;background:#f0fdf4;border-color:#bbf7d0">
+      $('#impResult').innerHTML = `<div class="card pad box-ok" style="margin-top:14px">
         <b>Importação concluída.</b> ${total.inserted} novo(s), ${total.updated} atualizado(s), ${total.unchanged} sem alteração, ${total.skipped} ignorado(s).
         ${total.errors.length ? `<ul class="small">${total.errors.slice(0, 20).map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         <div style="margin-top:8px"><a href="#/clientes">Ver clientes →</a></div></div>`;
@@ -1901,7 +1939,13 @@ async function pageProfile(main) {
       <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(S.me.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
       <div class="field"><label>Nova senha (opcional)</label><input name="password" type="password" minlength="8" autocomplete="new-password"></div>
       <div class="actions"><button class="btn" type="submit">Salvar</button></div>
-    </form>`;
+    </form>
+    <div class="card pad" style="max-width:520px;margin-top:16px">
+      <h3 style="margin-bottom:10px">Aparência</h3>
+      <div class="field" style="margin:0"><label for="themeSel">Tema</label><select id="themeSel">${opts(THEMES, themePref())}</select></div>
+      <p class="muted small" style="margin:8px 0 0">Vale para este navegador e muda na hora. O botão ☀/☾ na barra superior alterna entre claro e escuro.</p>
+    </div>`;
+  $('#themeSel').onchange = (e) => setTheme(e.target.value);
   $('#profForm').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -2005,7 +2049,7 @@ Content-Type: application/json
     if ($('#apiToken').textContent.includes('substitui') && !confirm('O token atual deixará de funcionar. Continuar?')) return;
     try {
       const { token } = await busy(e.target, () => api('POST', '/api/settings/integration/token'));
-      $('#apiTokenShow').innerHTML = `<div class="card pad" style="margin-top:10px;background:#fffbeb;border-color:#fde68a">
+      $('#apiTokenShow').innerHTML = `<div class="card pad box-warn" style="margin-top:10px">
         <b>Copie agora — este token não será mostrado de novo:</b>
         <div style="display:flex;gap:8px;margin-top:6px"><input id="apiTokenValue" readonly value="${esc(token)}" class="mono"><button class="btn ghost" id="apiTokenCopy">Copiar</button></div></div>`;
       $('#apiTokenCopy').onclick = () => navigator.clipboard.writeText(token).then(() => toast('Token copiado.'));
