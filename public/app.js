@@ -37,6 +37,8 @@ const fail = (err) => {
   toast(err.message, 'err');
 };
 
+// Canal de acesso remoto (LogMeIn): só nele existe o ID da sessão (mesma regra do servidor).
+const isRemoteChannel = (name) => /remot|logmein/.test(norm(name));
 const statusOf = (k) => S.meta.statuses.find((s) => s.key === k) || { key: k, label: k, color: '#64748b' };
 const prioOf = (k) => S.meta.priorities.find((p) => p.key === k) || { key: k, label: k, color: '#64748b' };
 const badge = (k) => `<span class="badge" style="--c:${statusOf(k).color}">${esc(statusOf(k).label)}</span>`;
@@ -726,7 +728,7 @@ async function pageNewTicket(main) {
               <input type="hidden" name="client_id"><div class="ac-list" hidden></div></div>
             <button type="button" class="btn ghost" id="newClient">+ Cliente</button></div>
           <div id="clientInfo" class="client-info muted small"></div></div>
-        <div class="field"><label>ID sessão (LogMeIn) *</label><input name="session_id" required maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
+        <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn) *</label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
         <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
         <div class="field"><label>Descrição completa do problema *</label>
           <textarea name="description" required rows="10" placeholder="Descreva o problema, passos para reproduzir, mensagens de erro, o que já foi testado… Cole prints com Ctrl+V."></textarea></div>
@@ -769,6 +771,15 @@ async function pageNewTicket(main) {
       people();
     };
   const picker = attachPicker($('.picker', form), form.description);
+  // ID da sessão só aparece (e é obrigatório) quando o canal é de acesso remoto (LogMeIn).
+  const syncSession = () => {
+    const remote = isRemoteChannel(form.channel.value);
+    $('#sessionField').hidden = !remote;
+    form.session_id.required = remote;
+    if (!remote) form.session_id.value = '';
+  };
+  form.channel.addEventListener('change', syncSession);
+  syncSession();
   const showClient = (c) => {
     $('#clientInfo').innerHTML = c
       ? `✔ ${esc([c.razao_social, c.cnpj].filter(Boolean).join(' · '))}${c.razao_social || c.cnpj ? '<br>' : ''}
@@ -809,7 +820,7 @@ function agentProps(t) {
     <h3>Propriedades</h3>
     <dl class="kv">
       ${row('Título', esc(t.title))}
-      ${row('ID sessão', `<span class="mono">${esc(t.session_id || '—')}</span>`)}
+      ${t.session_id ? row('ID sessão', `<span class="mono">${esc(t.session_id)}</span>`) : ''}
       ${row('Status', badge(t.status))}
       ${row('Prioridade', prio(t.priority))}
       ${row('Categoria', esc([t.category, t.subcategory].filter(Boolean).join(' › ') || '—'))}
@@ -878,7 +889,11 @@ async function pageTicket(main, number) {
         <form class="card pad" id="propForm" ${admin ? '' : 'hidden'}>
           <h3>Propriedades</h3>
           <div class="field"><label>Título</label><input name="title" value="${esc(t.title)}"></div>
-          <div class="field"><label>ID sessão (LogMeIn)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>
+          ${
+            t.session_id || isRemoteChannel(t.channel)
+              ? `<div class="field"><label>ID sessão (LogMeIn)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>`
+              : ''
+          }
           ${
             admin
               ? `<div class="field"><label>Setor <span class="muted">(transferir)</span></label><select name="sector_id">${sectorOpts(t.sector_id)}</select></div>`
