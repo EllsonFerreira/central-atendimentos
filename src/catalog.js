@@ -5,18 +5,26 @@ const db = require('./db');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const now = () => new Date().toISOString();
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+// Ordem alfabética em português: ignora acentos e maiúsculas; números em ordem natural ("Caixa 2" antes de "Caixa 10").
+const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
+const byName = (a, b) => collator.compare(a.name, b.name) || a.id - b.id;
 
 async function list() {
   const sectors = await db.all('SELECT id, name, sort FROM sectors ORDER BY sort, id');
   const items = await db.all('SELECT id, kind, name, parent_id, sector_id, sort FROM catalog ORDER BY sort, id');
   const channels = items.filter((i) => i.kind === 'canal').map(({ id, name }) => ({ id, name }));
+  // Categorias e subcategorias sempre em ordem alfabética (inclusive as criadas depois).
   const categories = items
     .filter((i) => i.kind === 'categoria')
+    .sort(byName)
     .map((c) => ({
       id: c.id,
       name: c.name,
       sector_id: c.sector_id,
-      subs: items.filter((s) => s.kind === 'subcategoria' && s.parent_id === c.id).map(({ id, name }) => ({ id, name })),
+      subs: items
+        .filter((s) => s.kind === 'subcategoria' && s.parent_id === c.id)
+        .sort(byName)
+        .map(({ id, name }) => ({ id, name })),
     }));
   return { sectors, channels, categories };
 }
@@ -61,10 +69,11 @@ async function rename(id, name) {
   await db.all('UPDATE catalog SET name = ? WHERE id = ?', [name, item.id]);
 }
 
-// Sobe/desce um item entre os irmãos.
+// Sobe/desce um canal entre os irmãos (categorias e subcategorias são alfabéticas).
 async function move(id, dir) {
   const item = await db.one('SELECT id, kind, parent_id, sector_id FROM catalog WHERE id = ?', [Number(id)]);
   if (!item) throw fail(404, 'Item não encontrado.');
+  if (item.kind !== 'canal') throw fail(400, 'Categorias e subcategorias ficam sempre em ordem alfabética.');
   const sibs = await siblings(item.kind, item);
   const i = sibs.findIndex((s) => s.id === item.id);
   const j = dir === 'up' ? i - 1 : i + 1;
