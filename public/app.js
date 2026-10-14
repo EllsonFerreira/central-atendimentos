@@ -746,7 +746,7 @@ async function pageNewTicket(main) {
           <div class="field"><label>Prioridade *</label><select name="priority" required>${prioOpts('media')}</select></div></div>
         <div class="row"><div class="field"><label>Categoria *</label><select name="category" required>${categoryOpts(sectorId, '')}</select></div>
           <div class="field"><label>Subcategoria *</label><select name="subcategory"></select></div></div>
-        <div class="field"><label>Status *</label><select name="status" required>${statusOpts('em_analise')}</select></div>
+        <div class="field"><label>Status *</label><select name="status" required>${statusOpts('', 'Selecione o status…')}</select></div>
         <div id="peopleBox"></div>
         <div class="actions"><a class="btn ghost" href="#/tickets">Cancelar</a><button class="btn" type="submit">Abrir ticket</button></div>
       </div>
