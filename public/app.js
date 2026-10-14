@@ -1846,9 +1846,10 @@ async function pageCatalog(main) {
   if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
   S.catalog = await api('GET', '/api/catalog');
   if (!S.catTab || !S.catalog.sectors.some((s) => String(s.id) === S.catTab)) S.catTab = String(viewSector() || S.catalog.sectors[0].id);
-  const tools = (item, i, list) => `<span class="cat-tools">
-      <button type="button" data-act="up" data-id="${item.id}" title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
-      <button type="button" data-act="down" data-id="${item.id}" title="Descer" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
+  // Categorias e subcategorias ficam sempre em ordem alfabética; só os canais têm ordem manual (↑↓).
+  const tools = (item, i, list, sortable = false) => `<span class="cat-tools">
+      ${sortable ? `<button type="button" data-act="up" data-id="${item.id}" title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+      <button type="button" data-act="down" data-id="${item.id}" title="Descer" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
       <button type="button" data-act="rename" data-id="${item.id}" data-name="${esc(item.name)}" title="Renomear">✎</button>
       <button type="button" data-act="del" data-id="${item.id}" data-name="${esc(item.name)}" title="Remover">🗑</button></span>`;
   const addForm = (kind, extra, placeholder) =>
@@ -1856,7 +1857,8 @@ async function pageCatalog(main) {
   const cats = categoriesOf(S.catTab);
   main.innerHTML = `
     <div class="head"><h1>Categorias e canais</h1></div>
-    <p class="muted" style="margin-top:-8px">Alterações valem para novos tickets. Tickets antigos mantêm o nome que foi escolhido na época.</p>
+    <p class="muted" style="margin-top:-8px">Alterações valem para novos tickets. Tickets antigos mantêm o nome que foi escolhido na época.
+      Categorias e subcategorias aparecem sempre em ordem alfabética.</p>
     <div class="cat-grid">
       <div class="card pad">
         <h2>Categorias e subcategorias</h2>
@@ -1878,7 +1880,7 @@ async function pageCatalog(main) {
       <div>
         <div class="card pad">
           <h2>Canais de atendimento</h2>
-          ${S.catalog.channels.map((c, i, l) => `<div class="cat-row"><span>${esc(c.name)}</span>${tools(c, i, l)}</div>`).join('')}
+          ${S.catalog.channels.map((c, i, l) => `<div class="cat-row"><span>${esc(c.name)}</span>${tools(c, i, l, true)}</div>`).join('')}
           <div style="margin-top:10px">${addForm('canal', '', 'Novo canal…')}</div>
         </div>
         <div class="card pad" style="margin-top:16px">
