@@ -290,6 +290,10 @@ app.get('/api/tickets', wrap(async (req, res) => {
   else if (assignee === 'none') where.push('t.assignee_id IS NULL');
   else if (assignee) where.push('t.assignee_id = ?') && params.push(Number(assignee));
   if (client) where.push('t.client_id = ?') && params.push(Number(client));
+  // Período pela data de abertura (AAAA-MM-DD, horário de Brasília).
+  const { from, to } = req.query;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) where.push('t.created_at >= ?') && params.push(new Date(`${from}T00:00:00-03:00`).toISOString());
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) where.push('t.created_at <= ?') && params.push(new Date(`${to}T23:59:59.999-03:00`).toISOString());
   if (q) {
     where.push('(t.number LIKE ? OR LOWER(t.title) LIKE ? OR LOWER(c.nome_fantasia) LIKE ? OR LOWER(t.requester_name) LIKE ? OR LOWER(t.session_id) LIKE ?)');
     const like = `%${String(q).toLowerCase()}%`;
