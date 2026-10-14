@@ -239,7 +239,7 @@ async function createTicket(fields, files, user) {
   if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
   const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
   if (!client) throw fail(400, 'Selecione um cliente válido.');
-  if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status inicial.');
+  if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status do ticket.');
   if (!priorityByKey(fields.priority)) throw fail(400, 'Selecione a prioridade.');
   const status = fields.status;
   const priority = fields.priority;
