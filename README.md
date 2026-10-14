@@ -66,8 +66,9 @@ novo; a escolha fica lembrada no navegador. No celular o menu abre por cima da t
 
 ### Categorias, subcategorias e canais editáveis
 
-Em **Categorias e canais** (administradores): incluir, renomear, reordenar e remover canais de atendimento,
-categorias (por setor) e subcategorias (por categoria). Os tickets guardam o nome escolhido, então mudanças
+Em **Categorias e canais** (administradores): incluir, renomear e remover canais de atendimento,
+categorias (por setor) e subcategorias (por categoria). Categorias e subcategorias aparecem sempre em **ordem
+alfabética** (inclusive as novas); os canais têm ordem manual (↑↓). Os tickets guardam o nome escolhido, então mudanças
 valem para novos tickets e não alteram o histórico.
 
 ### Onde ficam os anexos
