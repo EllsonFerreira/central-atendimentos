@@ -2,7 +2,7 @@
 const db = require('./db');
 const trello = require('./trello');
 const catalog = require('./catalog');
-const { STATUSES, statusByKey, priorityByKey, isClosed } = require('./constants');
+const { STATUSES, statusByKey, priorityByKey, isClosed, isRemoteChannel } = require('./constants');
 
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const now = () => new Date().toISOString();
@@ -95,7 +95,7 @@ function cardDesc(t) {
     `**Cliente (nome fantasia):** ${t.nome_fantasia}`,
     t.razao_social || t.cnpj ? `**Razão social / CNPJ:** ${t.razao_social || '-'} / ${t.cnpj || '-'}` : null,
     `**Solicitante:** ${t.requester_name || '-'}${t.requester_contact ? ` (${t.requester_contact})` : ''}`,
-    `**Setor:** ${t.sector_name || '-'}  |  **Canal:** ${t.channel || '-'}  |  **ID sessão (LogMeIn):** ${t.session_id || '-'}`,
+    `**Setor:** ${t.sector_name || '-'}  |  **Canal:** ${t.channel || '-'}${t.session_id ? `  |  **ID sessão (LogMeIn):** ${t.session_id}` : ''}`,
     `**Categoria:** ${t.category || '-'}${t.subcategory ? ` › ${t.subcategory}` : ''}  |  **Prioridade:** ${priorityByKey(t.priority)?.label || t.priority}`,
     `**Responsável:** ${t.assignee_name || 'Não atribuído'}`,
     `**Aberto em:** ${fmtDate(t.created_at)} por ${t.created_by_name || '-'}`,
@@ -229,13 +229,14 @@ function autoTitle(category, subcategory, description) {
 async function createTicket(fields, files, user) {
   const description = String(fields.description || '').trim();
   const clientId = Number(fields.client_id);
-  const sessionId = String(fields.session_id || '').trim().slice(0, 100);
   const channel = String(fields.channel || '').trim();
+  // ID da sessão só existe (e é obrigatório) no canal de acesso remoto (LogMeIn).
+  const sessionId = isRemoteChannel(channel) ? String(fields.session_id || '').trim().slice(0, 100) : '';
   const category = String(fields.category || '').trim();
   const subcategory = String(fields.subcategory || '').trim();
   if (!clientId) throw fail(400, 'Selecione o cliente.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
-  if (!sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
+  if (isRemoteChannel(channel) && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
   const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
   if (!client) throw fail(400, 'Selecione um cliente válido.');
   if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status inicial.');
@@ -286,7 +287,7 @@ async function createTicket(fields, files, user) {
       isClosed(status) ? ts : null,
       sectorId,
       catItem.subs.length ? subcategory : null,
-      sessionId,
+      sessionId || null,
     ]
   );
   const action = await db.one(
