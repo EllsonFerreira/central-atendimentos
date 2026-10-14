@@ -21,8 +21,11 @@ const LEGACY_TRELLO_NAMES = {
 const isClosed = (k) => !!(STATUSES.find((s) => s.key === k) || {}).closed;
 const CLOSED_SQL = STATUSES.filter((s) => s.closed).map((s) => `'${s.key}'`).join(', ');
 
-// Canal de acesso remoto (LogMeIn): só nele existe o ID da sessão. Reconhece "Acesso remoto", "LogMeIn" etc.
-const isRemoteChannel = (name) => /remot|logmein/.test(String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase());
+// ID da sessão (LogMeIn) por canal: obrigatório no acesso remoto ("Logmein", "Acesso remoto"…),
+// opcional em "Visita técnica" e inexistente nos demais.
+const channelKey = (name) => String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const isRemoteChannel = (name) => /remot|logmein/.test(channelKey(name));
+const sessionRule = (name) => (isRemoteChannel(name) ? 'required' : /visita/.test(channelKey(name)) ? 'optional' : null);
 
 // Prioridades ↔ etiquetas do Trello.
 const PRIORITIES = [
@@ -44,4 +47,4 @@ const priorityByKey = (k) => PRIORITIES.find((p) => p.key === k);
 const CATEGORIES = [];
 const CHANNELS = [];
 
-module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL, LEGACY_TRELLO_NAMES, isRemoteChannel };
+module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL, LEGACY_TRELLO_NAMES, isRemoteChannel, sessionRule };

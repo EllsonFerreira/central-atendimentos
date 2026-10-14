@@ -2,7 +2,7 @@
 const db = require('./db');
 const trello = require('./trello');
 const catalog = require('./catalog');
-const { STATUSES, statusByKey, priorityByKey, isClosed, isRemoteChannel } = require('./constants');
+const { STATUSES, statusByKey, priorityByKey, isClosed, sessionRule } = require('./constants');
 
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const now = () => new Date().toISOString();
@@ -230,13 +230,13 @@ async function createTicket(fields, files, user) {
   const description = String(fields.description || '').trim();
   const clientId = Number(fields.client_id);
   const channel = String(fields.channel || '').trim();
-  // ID da sessão só existe (e é obrigatório) no canal de acesso remoto (LogMeIn).
-  const sessionId = isRemoteChannel(channel) ? String(fields.session_id || '').trim().slice(0, 100) : '';
+  // ID da sessão: obrigatório no acesso remoto (LogMeIn), opcional em visita técnica, inexistente nos demais canais.
+  const sessionId = sessionRule(channel) ? String(fields.session_id || '').trim().slice(0, 100) : '';
   const category = String(fields.category || '').trim();
   const subcategory = String(fields.subcategory || '').trim();
   if (!clientId) throw fail(400, 'Selecione o cliente.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
-  if (isRemoteChannel(channel) && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
+  if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
   const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
   if (!client) throw fail(400, 'Selecione um cliente válido.');
   if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status inicial.');
