@@ -196,7 +196,12 @@ label { display: block; font-size: 12px; font-weight: 600; color: var(--label); 
 .table-wrap { overflow-x: auto; }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 
-.filters { display: grid; grid-template-columns: 2fr repeat(3, 1fr) auto; gap: 10px; padding: 12px; border-bottom: 1px solid var(--line); }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; border-bottom: 1px solid var(--line); }
+.filters > input[name=q] { flex: 2 1 200px; width: auto; }
+.filters > select { flex: 1 1 150px; width: auto; min-width: 0; }
+.filters .f-dates { display: flex; gap: 6px; flex: 1 1 280px; }
+.filters .f-dates[hidden] { display: none; }
+.filters > .btn { flex: none; }
 
 /* ---------- painel ---------- */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }

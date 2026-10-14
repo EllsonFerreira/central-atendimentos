@@ -406,7 +406,7 @@ function renderShell() {
     e.preventDefault();
     const q = e.target.q.value.trim();
     if (/^\d{12,}$/.test(q)) location.hash = `#/tickets/${q}`;
-    else location.hash = `#/tickets?q=${encodeURIComponent(q)}`;
+    else location.hash = `#/tickets?p=todos&q=${encodeURIComponent(q)}`;
   };
 }
 
@@ -473,13 +473,13 @@ async function pageDashboard(main) {
       }</div></div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Abertos hoje</div><div class="n">${stats.today}</div></div>
-      <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">${admin ? 'Em aberto (todos)' : 'Em aberto'}</div><div class="n">${open}</div></a>
-      <a class="card kpi" href="#/tickets?assignee=me&open=1" style="color:inherit"><div class="l">Meus em aberto</div><div class="n">${stats.mine}</div></a>
-      ${admin ? `<a class="card kpi" href="#/tickets?assignee=none&open=1" style="color:inherit"><div class="l">Sem responsável</div><div class="n">${stats.unassigned}</div></a>` : ''}
+      <a class="card kpi" href="#/tickets?p=todos&open=1" style="color:inherit"><div class="l">${admin ? 'Em aberto (todos)' : 'Em aberto'}</div><div class="n">${open}</div></a>
+      <a class="card kpi" href="#/tickets?p=todos&assignee=me&open=1" style="color:inherit"><div class="l">Meus em aberto</div><div class="n">${stats.mine}</div></a>
+      ${admin ? `<a class="card kpi" href="#/tickets?p=todos&assignee=none&open=1" style="color:inherit"><div class="l">Sem responsável</div><div class="n">${stats.unassigned}</div></a>` : ''}
     </div>
     <div class="status-tiles">
       ${S.meta.statuses
-        .map((s) => `<a class="card tile" style="--c:${s.color}" href="#/tickets?status=${s.key}"><div class="muted small">${esc(s.label)}</div><div class="n">${stats.byStatus[s.key] || 0}</div></a>`)
+        .map((s) => `<a class="card tile" style="--c:${s.color}" href="#/tickets?p=todos&status=${s.key}"><div class="muted small">${esc(s.label)}</div><div class="n">${stats.byStatus[s.key] || 0}</div></a>`)
         .join('')}
     </div>
     <div class="rep-grid" id="widgets"></div>`;
@@ -532,39 +532,71 @@ document.addEventListener('click', (e) => {
 });
 
 // ---------- lista de tickets ----------
+const TICKET_PERIODS = [
+  ['hoje', 'Abertos hoje'],
+  ['ontem', 'Abertos ontem'],
+  ['7d', 'Últimos 7 dias'],
+  ['30d', 'Últimos 30 dias'],
+  ['mes', 'Este mês'],
+  ['todos', 'Todas as datas'],
+  ['custom', 'Escolher datas…'],
+];
+const TICKET_PERIOD_TEXT = { hoje: 'hoje', ontem: 'ontem', '7d': 'nos últimos 7 dias', '30d': 'nos últimos 30 dias', mes: 'neste mês' };
+
 async function pageTickets(main, params) {
   const status = params.get('status') || '';
   const assignee = params.get('assignee') || '';
   const navKey = status ? `st-${status}` : assignee === 'me' ? 'meus' : 'tickets';
   setNav(navKey);
-  const rows = await api('GET', '/api/tickets?' + withSector(params));
+  const admin = isAdmin();
+  // Período pela data de abertura do ticket. Padrão: hoje (os links do Painel/relatórios abrem com "todos").
+  const period = TICKET_PERIODS.some(([k]) => k === params.get('p')) ? params.get('p') : params.get('from') ? 'custom' : 'hoje';
+  const [from, to] = period === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : period === 'todos' ? [null, null] : periodRange(period);
+  const query = new URLSearchParams(params);
+  ['p', 'from', 'to'].forEach((k) => query.delete(k));
+  // Agente não filtra por responsável (só vê os próprios tickets); "Meus tickets" continua valendo.
+  if (!admin && assignee !== 'me') query.delete('assignee');
+  if (from) query.set('from', from), query.set('to', to);
+  const rows = await api('GET', '/api/tickets?' + withSector(query));
   const client = params.get('client') ? S.clients.find((c) => String(c.id) === params.get('client')) : null;
   const tech = S.users.find((u) => String(u.id) === assignee);
   const who = assignee === 'me' ? 'Meus tickets' : assignee === 'none' ? 'Sem responsável' : tech ? tech.name : client ? `Tickets — ${client.nome_fantasia}` : '';
   const title = [who, status ? statusOf(status).label : ''].filter(Boolean).join(' · ') || 'Tickets';
+  const periodText =
+    period === 'todos' ? 'em todas as datas' : period === 'custom' ? (from === to ? `em ${fmtDay(from)}` : `de ${fmtDay(from)} a ${fmtDay(to)}`) : TICKET_PERIOD_TEXT[period];
   main.innerHTML = `
-    <div class="head"><h1>${esc(title)} <span class="muted small">(${rows.length})</span></h1>
-      <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector()}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
+    <div class="head"><h1>${esc(title)} <span class="muted small">(${rows.length}${rows.length >= 500 ? '+' : ''} · abertos ${esc(periodText)})</span></h1>
+      <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector(from ? new URLSearchParams({ from, to }) : '')}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
     <div class="card">
       <form class="filters" id="filters">
-        <input name="q" placeholder="Buscar…" value="${esc(params.get('q') || '')}">
-        <select name="status"><option value="">Todos os status</option><option value="__open" ${params.get('open') === '1' && !status ? 'selected' : ''}>Somente em aberto</option>${statusOpts(status)}</select>
-        <select name="priority">${prioOpts(params.get('priority'), 'Todas as prioridades')}</select>
-        <select name="assignee"><option value="">Todos os responsáveis</option><option value="me" ${assignee === 'me' ? 'selected' : ''}>Meus</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${userOpts(assignee, undefined, viewSector())}</select>
+        <input name="q" placeholder="Número do ticket" inputmode="search" value="${esc(params.get('q') || '')}" aria-label="Número do ticket">
+        <select name="status" aria-label="Status"><option value="">Todos os status</option><option value="__open" ${params.get('open') === '1' && !status ? 'selected' : ''}>Somente em aberto</option>${statusOpts(status)}</select>
+        <select name="priority" aria-label="Prioridade">${prioOpts(params.get('priority'), 'Todas as prioridades')}</select>
+        ${
+          admin
+            ? `<select name="assignee" aria-label="Responsável"><option value="">Todos os responsáveis</option><option value="me" ${assignee === 'me' ? 'selected' : ''}>Meus</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${userOpts(assignee, undefined, viewSector())}</select>`
+            : assignee === 'me' ? '<input type="hidden" name="assignee" value="me">' : ''
+        }
+        <select name="p" aria-label="Data de abertura">${opts(TICKET_PERIODS, period)}</select>
+        <span class="f-dates" ${period === 'custom' ? '' : 'hidden'}><input type="date" name="from" value="${from || ''}" aria-label="De"><input type="date" name="to" value="${to || ''}" aria-label="Até"></span>
         <button class="btn ghost" type="submit">Filtrar</button>
       </form>
-      ${ticketTable(rows)}
+      ${rows.length ? ticketTable(rows) : `<div class="empty">Nenhum ticket aberto ${esc(periodText)} com esses filtros.${period !== 'todos' ? ' Use o filtro de data para ver outros dias.' : ''}</div>`}
     </div>`;
   const form = $('#filters');
   const apply = () => {
     const d = formData(form);
+    const q = String(d.q || '').trim();
+    if (/^\d{12,}$/.test(q)) return (location.hash = `#/tickets/${q}`); // número completo: abre o ticket direto
     const p = new URLSearchParams();
-    if (d.q) p.set('q', d.q);
+    if (q) p.set('q', q);
     if (d.status === '__open') p.set('open', '1');
     else if (d.status) p.set('status', d.status);
     if (d.priority) p.set('priority', d.priority);
     if (d.assignee) p.set('assignee', d.assignee);
     if (params.get('client')) p.set('client', params.get('client'));
+    if (d.p === 'custom') p.set('from', d.from || ymd(new Date())), p.set('to', d.to || d.from || ymd(new Date()));
+    else if (d.p !== 'hoje') p.set('p', d.p);
     location.hash = '#/tickets' + (p.toString() ? '?' + p : '');
   };
   form.onsubmit = (e) => {
@@ -572,6 +604,16 @@ async function pageTickets(main, params) {
     apply();
   };
   $$('select', form).forEach((s) => (s.onchange = apply));
+  // "Personalizado": mostra De/Até e só filtra ao escolher as datas.
+  form.p.onchange = () => {
+    if (form.p.value === 'custom') {
+      $('.f-dates', form).hidden = false;
+      form.from.value = form.from.value || ymd(new Date());
+      form.to.value = form.to.value || form.from.value;
+      form.from.focus();
+    } else apply();
+  };
+  form.from.onchange = form.to.onchange = () => form.from.value && form.to.value && apply();
 }
 
 // ---------- novo ticket ----------
@@ -864,7 +906,7 @@ async function pageTicket(main, number) {
             <dt>Solicitante</dt><dd>${esc(t.requester_name || '—')}${t.requester_contact ? `<br><span class="muted">${esc(t.requester_contact)}</span>` : ''}</dd>
             <dt>Canal</dt><dd>${esc(t.channel || '—')}</dd>
           </dl>
-          <div style="margin-top:10px"><a href="#/tickets?client=${t.client_id}" class="small">Ver todos os tickets do cliente →</a></div>
+          <div style="margin-top:10px"><a href="#/tickets?p=todos&client=${t.client_id}" class="small">Ver todos os tickets do cliente →</a></div>
         </div>
         <div class="card pad">
           <h3>Acompanhamento</h3>
@@ -989,7 +1031,7 @@ async function pageClients(main) {
           (c) => `<tr data-client="${c.id}" data-search="${esc((c.nome_fantasia + ' ' + (c.razao_social || '') + ' ' + (c.cnpj || '')).toLowerCase())}">
           <td><b>${esc(c.nome_fantasia)}</b></td><td class="hide-sm">${esc(c.razao_social || '—')}</td><td>${esc(c.cnpj || '—')}</td>
           <td class="hide-sm">${esc(c.contato || '')}${c.telefone ? ' · ' + esc(c.telefone) : ''}</td>
-          <td><a href="#/tickets?client=${c.id}">${c.total_tickets}</a></td>
+          <td><a href="#/tickets?p=todos&client=${c.id}">${c.total_tickets}</a></td>
           <td><button class="btn ghost sm" data-edit="${c.id}">Editar</button></td></tr>`
         )
         .join('')}</tbody></table></div>`
@@ -1248,6 +1290,10 @@ function periodRange(preset) {
   const [y, m] = t.split('-').map(Number);
   const pad = (n) => String(n).padStart(2, '0');
   if (preset === 'hoje') return [t, t];
+  if (preset === 'ontem') {
+    const d = ymd(new Date(today - 86400000));
+    return [d, d];
+  }
   if (preset === '7d') return [ymd(new Date(today - 6 * 86400000)), t];
   if (preset === '30d') return [ymd(new Date(today - 29 * 86400000)), t];
   if (preset === 'mes') return [`${y}-${pad(m)}-01`, t];
@@ -1461,7 +1507,7 @@ function matrixView(r, ctx, view) {
       style = ` style="background:color-mix(in srgb, var(--series-1) ${p}%, transparent)${p > 55 ? ';color:#fff' : ''}"`;
     }
     if (!n) return `<td class="num${heat ? ' heat' : ''}"><span class="muted">0</span></td>`;
-    const href = s.closed ? null : `#/tickets?assignee=${row.id ?? 'none'}&status=${s.key}`;
+    const href = s.closed ? null : `#/tickets?p=todos&assignee=${row.id ?? 'none'}&status=${s.key}`;
     return `<td class="num${heat ? ' heat' : ''}"${style}>${href ? `<a href="${href}"><b>${n}</b></a>` : `<b>${n}</b>`}</td>`;
   };
   const head = (s) => `<th class="num"><span class="prio" style="--c:${s.color}">${esc(s.label)}</span></th>`;
@@ -1470,7 +1516,7 @@ function matrixView(r, ctx, view) {
       .map((row) => {
         const total = open.reduce((n, s) => n + (row.counts[s.key] || 0), 0);
         return `<tr><td><b>${esc(row.name)}</b></td>${open.map((s) => cell(row, s)).join('')}
-          <td class="num sep-col">${total ? `<a href="#/tickets?assignee=${row.id ?? 'none'}&open=1"><b>${total}</b></a>` : '<span class="muted">0</span>'}</td>
+          <td class="num sep-col">${total ? `<a href="#/tickets?p=todos&assignee=${row.id ?? 'none'}&open=1"><b>${total}</b></a>` : '<span class="muted">0</span>'}</td>
           ${closed.map((s) => cell(row, s)).join('')}</tr>`;
       })
       .join('')}</tbody></table></div>
@@ -1507,7 +1553,7 @@ const WIDGETS = {
     legend: (r, view) => (view === 'barras' ? '<div class="legend"><span><i class="sw s1"></i>Abertos</span><span><i class="sw s2"></i>Concluídos</span></div>' : ''),
     render: (r, ctx, view) => techView(r, view),
   },
-  status: singleWidget('Em aberto agora, por status', (r) => r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?status=${s.key}` })), {
+  status: singleWidget('Em aberto agora, por status', (r) => r.statusNow.map((s) => ({ name: statusOf(s.key).label, n: s.n, href: `#/tickets?p=todos&status=${s.key}` })), {
     empty: 'Nenhum ticket em aberto.',
     head: 'Status',
   }),
@@ -1523,7 +1569,7 @@ const WIDGETS = {
     wide: true,
     render: (r, ctx, view, size) =>
       size === 'half'
-        ? `<div class="rec-box">${ticketTable((ctx.recent || []).slice(0, 15), { compact: true })}</div><div class="small" style="margin-top:8px"><a href="#/tickets?open=1">Ver todos em aberto →</a></div>`
+        ? `<div class="rec-box">${ticketTable((ctx.recent || []).slice(0, 15), { compact: true })}</div><div class="small" style="margin-top:8px"><a href="#/tickets?p=todos&open=1">Ver todos em aberto →</a></div>`
         : ticketTable((ctx.recent || []).slice(0, 15)),
   },
 };
@@ -1694,7 +1740,7 @@ async function pageReports(main, params) {
       <div class="card kpi"><div class="l">Abertos no período</div><div class="n">${t.opened}</div></div>
       <div class="card kpi"><div class="l">Concluídos no período</div><div class="n">${t.closed}</div>
         <div class="muted small">${t.closedRemote} remotos · ${t.closedVisit} visitas técnicas</div></div>
-      <a class="card kpi" href="#/tickets?open=1" style="color:inherit"><div class="l">Em aberto agora</div><div class="n">${t.openNow}</div></a>
+      <a class="card kpi" href="#/tickets?p=todos&open=1" style="color:inherit"><div class="l">Em aberto agora</div><div class="n">${t.openNow}</div></a>
       <div class="card kpi"><div class="l">Tempo médio de resolução</div><div class="n">${fmtHours(t.avgHours)}</div>
         <div class="muted small">mediana ${fmtHours(t.medianHours)}</div></div>
     </div>
