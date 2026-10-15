@@ -222,7 +222,13 @@ function commentText(userName, type, internal, body, createdAt) {
 // Título é opcional: sem ele, usa categoria › subcategoria ou o começo da descrição.
 function autoTitle(category, subcategory, description) {
   if (category) return subcategory ? `${category} › ${subcategory}` : category;
-  const first = description.split(/\r?\n/).find((l) => l.trim()) || description;
+  // A descrição vem em Markdown: tira as marcações para o título ficar limpo.
+  const plain = description
+    .replace(/^(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/\\(.)/g, '$1');
+  const first = plain.split(/\r?\n/).find((l) => l.trim()) || plain;
   return first.trim().length > 80 ? first.trim().slice(0, 77) + '…' : first.trim();
 }
 
