@@ -160,7 +160,7 @@ function attachPicker(root, pasteTarget) {
       draw();
     }
   };
-  return { files, clear: () => (files.splice(0), draw()) };
+  return { files, add, clear: () => (files.splice(0), draw()) };
 }
 const pickerHtml = `<div class="picker"><div class="drop">📎 Clique, arraste arquivos aqui ou cole um print (Ctrl+V) no texto — até 10 MB por arquivo</div><input type="file" multiple hidden><div class="chips"></div></div>`;
 
@@ -731,8 +731,8 @@ async function pageNewTicket(main) {
           <div id="clientInfo" class="client-info muted small"></div></div>
         <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn) <span id="sessionReq">*</span></label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
         <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
-        <div class="field"><label>Descrição completa do problema *</label>
-          <textarea name="description" required rows="10" placeholder="Descreva o problema, passos para reproduzir, mensagens de erro, o que já foi testado… Cole prints com Ctrl+V."></textarea></div>
+        <div class="field"><label id="descLabel">Descrição completa do problema *</label>
+          <div id="descEditor"></div><input type="hidden" name="description"></div>
         <label>Anexos <span class="muted">(opcional)</span></label>
         ${pickerHtml}
       </div>
@@ -771,7 +771,14 @@ async function pageNewTicket(main) {
       cats.sectorChanged();
       people();
     };
-  const picker = attachPicker($('.picker', form), form.description);
+  // Descrição com formatação (negrito, títulos, listas…), guardada em Markdown — o Trello mostra igual.
+  let picker;
+  const desc = RichText.editor($('#descEditor'), {
+    label: 'Descrição completa do problema',
+    placeholder: 'Descreva o problema, passos para reproduzir, mensagens de erro, o que já foi testado… Cole prints com Ctrl+V.',
+    onFiles: (fl) => picker.add(fl),
+  });
+  picker = attachPicker($('.picker', form), desc.el);
   // ID da sessão: obrigatório no acesso remoto (LogMeIn), opcional em visita técnica, oculto nos demais canais.
   const syncSession = () => {
     const rule = sessionRule(form.channel.value);
@@ -801,6 +808,11 @@ async function pageNewTicket(main) {
       toast('Selecione o cliente na lista de sugestões.', 'err');
       return $('.ac input', form).focus();
     }
+    if (desc.isEmpty()) {
+      toast('Descreva o problema.', 'err');
+      return desc.focus();
+    }
+    form.description.value = desc.getMarkdown();
     const fd = new FormData(form);
     picker.files.forEach((f) => fd.append('files', f, f.name));
     try {
@@ -854,7 +866,7 @@ async function pageTicket(main, number) {
     return `<div class="card act ${opening ? 'opening' : ''} ${a.internal ? 'internal' : ''}">
       <div class="who"><span><b>${esc(a.user_name || '—')}</b>${opening ? '<span class="tag">Abertura · descrição do problema</span>' : a.internal ? '<span class="tag int">Nota interna</span>' : '<span class="tag">Registro</span>'}</span>
         <span class="muted">${fmt(a.created_at)}${opening ? ' <button type="button" class="btn ghost sm" id="editDesc">✎ Editar</button>' : ''}</span></div>
-      <div class="body" ${opening ? 'id="descBody"' : ''}>${esc(a.body)}</div>${attHtml(attsOf(a.id))}</div>`;
+      ${opening ? `<div class="body md" id="descBody">${RichText.toHtml(a.body)}</div>` : `<div class="body">${esc(a.body)}</div>`}${attHtml(attsOf(a.id))}</div>`;
   };
   const notFollowing = S.users.filter((u) => u.active && !t.followers.some((f) => f.id === u.id));
 
@@ -940,15 +952,18 @@ async function pageTicket(main, number) {
     editDesc.onclick = () => {
       editDesc.hidden = true;
       const body = $('#descBody');
-      body.outerHTML = `<form id="descForm"><textarea name="description" rows="10" required>${esc(t.description)}</textarea>
+      body.outerHTML = `<form id="descForm"><div id="descEditEditor"></div>
         <div class="actions" style="margin-top:8px"><button type="button" class="btn ghost" id="descCancel">Cancelar</button><button class="btn" type="submit">Salvar descrição</button></div></form>`;
       const form = $('#descForm');
-      form.description.focus();
-      $('#descCancel').onclick = reload;
+      const editor = RichText.editor($('#descEditEditor'), { markdown: t.description, label: 'Descrição do problema' });
+      editor.focus();
+      $('#descCancel').onclick = () => (editor.destroy(), reload());
       form.onsubmit = async (e) => {
         e.preventDefault();
+        if (editor.isEmpty()) return toast('A descrição do problema não pode ficar vazia.', 'err');
         try {
-          await busy($('button[type=submit]', form), () => api('PUT', `/api/tickets/${number}`, { description: form.description.value }));
+          await busy($('button[type=submit]', form), () => api('PUT', `/api/tickets/${number}`, { description: editor.getMarkdown() }));
+          editor.destroy();
           toast('Descrição atualizada (também no Trello).');
           reload();
         } catch (err) {
