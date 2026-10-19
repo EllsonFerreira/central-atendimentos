@@ -314,5 +314,8 @@
     };
   }
 
-  window.RichText = { editor, toHtml, fromHtml, toPlain };
+  const api = { editor, toHtml, fromHtml, toPlain };
+  // No navegador vira window.RichText; no servidor (Node) é usado para montar o e-mail (toHtml/toPlain).
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else window.RichText = api;
 })();
