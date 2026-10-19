@@ -1263,6 +1263,8 @@ function renderImportMapping(box, { headers, data }) {
 }
 
 // ---------- equipe ----------
+const TEAM_OPTS = [['qualidade', 'Qualidade'], ['desenvolvimento', 'Desenvolvimento']];
+const teamLabels = (teams) => TEAM_OPTS.filter(([k]) => String(teams || '').split(',').includes(k)).map(([, l]) => l);
 function userDialog(u, after) {
   const editing = !!u;
   u = u || { role: 'agente', active: 1, sector_id: viewSector() || S.me.sector_id };
@@ -1277,7 +1279,10 @@ function userDialog(u, after) {
        <div class="field"><label>Setor *</label><select name="sector_id" required>${sectorOpts(u.sector_id)}</select></div>
        <div class="field"><label>Perfil</label><select name="role">${opts([['agente', 'Agente'], ['admin', 'Administrador']], u.role)}</select></div>
      </div>
-     <p class="muted small" style="margin-top:-4px">Agentes veem só os chamados do seu setor. Administradores veem todos (o setor é só o padrão ao entrar).</p>
+     <p class="muted small" style="margin-top:-4px">Agentes veem só os tickets que abriram, de que são responsáveis ou que acompanham. Administradores veem todos (o setor é só o padrão ao entrar).</p>
+     <div class="field"><label>Equipe de análise <span class="muted">(recebe por e-mail os tickets encaminhados)</span></label>
+       <div style="display:flex;gap:18px;flex-wrap:wrap">${TEAM_OPTS.map(([k, l]) => `<label class="check"><input type="checkbox" name="teams" value="${k}" ${String(u.teams || '').split(',').includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+       <div class="muted small" style="margin-top:4px">Quando um ticket for aberto ou movido para "Encaminhado p/ Qualidade" ou "p/ Desenvolvimento", quem estiver marcado entra no acompanhamento e recebe um e-mail.</div></div>
      <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
@@ -1285,7 +1290,8 @@ function userDialog(u, after) {
        Se preenchido (nome após o @ no perfil do Trello) e a pessoa já fizer parte do quadro, ela também entra como membro dos cards que acompanha.
        Ninguém é convidado para o quadro automaticamente.</p>
      <div class="actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" type="submit">Salvar</button></div>`,
-    async (data) => {
+    async (data, form) => {
+      data.teams = $$('[name=teams]:checked', form).map((i) => i.value); // pode ser das duas equipes
       if (editing) await api('PUT', `/api/users/${u.id}`, { ...data, active: data.active === '1' });
       else await api('POST', '/api/users', data);
       toast('Equipe atualizada.');
@@ -1300,10 +1306,11 @@ async function pageUsers(main) {
   S.users = await api('GET', '/api/users');
   main.innerHTML = `
     <div class="head"><h1>Equipe</h1><button class="btn" id="addUser">+ Novo membro</button></div>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Usuário</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Usuário</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Equipe de análise</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
     ${S.users
       .map(
         (u) => `<tr><td><b>${esc(u.name)}</b></td><td class="mono">${esc(u.username || '—')}</td><td>${esc(u.email)}</td><td>${esc(sectorName(u.sector_id))}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
+        <td>${teamLabels(u.teams).map((l) => `<span class="tag" style="margin:0 4px 0 0">${l}</span>`).join('') || '<span class="muted">—</span>'}</td>
         <td>${u.trello_username ? '@' + esc(u.trello_username) : '<span class="muted">—</span>'}</td>
         <td>${u.active ? 'Ativo' : '<span class="muted">Inativo</span>'}</td>
         <td><button class="btn ghost sm" data-edit="${u.id}">Editar</button></td></tr>`
@@ -2096,8 +2103,26 @@ async function pageConfig(main) {
         <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="syncNow" ${anyBoard ? '' : 'disabled'}>Sincronizar agora</button><button class="btn ghost" id="relabel" ${anyBoard ? '' : 'disabled'}>Aplicar etiquetas de técnico nos cards existentes</button><a class="btn ghost" href="/api/export.csv">Exportar todos os tickets (CSV)</a></div>
       </div>
 
+      <form class="card pad" id="mailForm">
+        <h2>4. E-mails para Qualidade e Desenvolvimento <span id="mailBadge"></span></h2>
+        <p class="muted">Quando um ticket é aberto ou movido para "Encaminhado p/ Qualidade" ou "p/ Desenvolvimento", as pessoas marcadas
+          na equipe (em <a href="#/usuarios">Equipe</a>) entram no acompanhamento e recebem um e-mail com os dados do ticket. O envio usa o <b>Brevo</b> (grátis até 300 e-mails/dia).</p>
+        <ol>
+          <li>Crie uma conta grátis em <a href="https://www.brevo.com" target="_blank" rel="noopener">brevo.com</a>.</li>
+          <li>Em <b>Remetentes e IP → Remetentes</b>, cadastre e confirme o e-mail que vai enviar (ex.: suporte@suaempresa.com.br).</li>
+          <li>Em <b>SMTP e API → Chaves de API</b>, gere uma chave e cole abaixo. Clique em <b>Salvar e testar</b>.</li>
+        </ol>
+        <div class="row">
+          <div class="field"><label>Chave da API do Brevo <span id="mailKeyHint" class="muted"></span></label><input name="key" type="password" autocomplete="off"></div>
+          <div class="field"><label>E-mail remetente (confirmado no Brevo)</label><input name="senderEmail" type="email" autocomplete="off"></div>
+          <div class="field"><label>Nome do remetente</label><input name="senderName" placeholder="Central de Atendimentos"></div>
+        </div>
+        <div class="actions" style="justify-content:flex-start"><button class="btn" type="submit">Salvar e testar</button><button class="btn ghost" type="button" id="mailTest">Enviar e-mail de teste para mim</button></div>
+        <p class="small muted" id="mailTeams" style="margin:10px 0 0"></p>
+      </form>
+
       <div class="card pad" id="integration">
-        <h2>4. Integração de clientes (API)</h2>
+        <h2>5. Integração de clientes (API)</h2>
         <p class="muted">Para o sistema interno enviar os clientes automaticamente, sem planilha. Os clientes são criados ou atualizados pelo CNPJ (ou pelo nome fantasia, quando não há CNPJ).</p>
         <p id="apiTokenStatus" class="small muted">Carregando…</p>
         <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="apiToken">Gerar token de integração</button></div>
@@ -2118,6 +2143,38 @@ Content-Type: application/json
         </details>
       </div>
     </div>`;
+
+  // E-mails (Brevo)
+  const mailForm = $('#mailForm');
+  const loadMail = () =>
+    api('GET', '/api/settings/email')
+      .then((m) => {
+        $('#mailBadge').innerHTML = m.configured ? '<span class="badge" style="--c:#16a34a">configurado</span>' : '';
+        mailForm.senderEmail.value = m.senderEmail || '';
+        mailForm.senderName.value = m.senderName || '';
+        $('#mailKeyHint').textContent = m.fromEnv ? '(definida no servidor)' : m.keySet ? '(já salva — preencha só para trocar)' : '';
+        mailForm.key.disabled = m.fromEnv;
+        $('#mailTest').disabled = !m.configured;
+        const byTeam = TEAM_OPTS.map(([k, l]) => `${l}: ${m.teams.filter((u) => String(u.teams).split(',').includes(k)).map((u) => esc(u.name)).join(', ') || '<i>ninguém marcado</i>'}`);
+        $('#mailTeams').innerHTML = `Recebem hoje — ${byTeam.join(' · ')}`;
+      })
+      .catch(() => {});
+  loadMail();
+  mailForm.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await busy($('button[type=submit]', mailForm), () => api('PUT', '/api/settings/email', formData(mailForm)));
+      mailForm.key.value = '';
+      toast(`Brevo conectado (${r.account}).`);
+      await loadMail();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  $('#mailTest').onclick = (e) =>
+    busy(e.target, () => api('POST', '/api/settings/email/test'))
+      .then((r) => toast(`E-mail de teste enviado para ${r.to}.`))
+      .catch(fail);
 
   api('GET', '/api/settings/integration')
     .then((s) => {
