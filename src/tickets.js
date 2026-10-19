@@ -3,6 +3,8 @@ const db = require('./db');
 const trello = require('./trello');
 const catalog = require('./catalog');
 const { STATUSES, statusByKey, priorityByKey, isClosed, sessionRule } = require('./constants');
+const mailer = require('./mailer');
+const RichText = require('../public/richtext');
 
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const now = () => new Date().toISOString();
@@ -210,9 +212,13 @@ async function createTrelloCard(number) {
   }, sid);
 }
 
-// Agentes só acessam os tickets que abriram ou dos quais são responsáveis; administradores acessam todos.
+// Agentes só acessam os tickets que abriram, dos quais são responsáveis ou que acompanham
+// (ex.: equipe de Qualidade/DEV quando o ticket é encaminhado); administradores acessam todos.
 const canAccess = (user, t) =>
-  user.role === 'admin' || Number(t.created_by) === Number(user.id) || Number(t.assignee_id) === Number(user.id);
+  user.role === 'admin' ||
+  Number(t.created_by) === Number(user.id) ||
+  Number(t.assignee_id) === Number(user.id) ||
+  (t.followers || []).some((f) => Number(f.id) === Number(user.id));
 
 function commentText(userName, type, internal, body, createdAt) {
   const kind = type === 'sistema' ? '⚙️ Sistema' : internal ? '🔒 Nota interna' : '💬 Registro de atendimento';
@@ -309,7 +315,89 @@ async function createTicket(fields, files, user) {
   }
 
   await createTrelloCard(number);
+  await notifyTeam(number, status, user);
   return number;
+}
+
+// ---------- equipes de Qualidade e Desenvolvimento ----------
+// Ticket aberto ou movido para "Encaminhado p/ Qualidade/Desenvolvimento": quem é da equipe entra no
+// acompanhamento e recebe um e-mail com os dados do ticket. Falhas no e-mail não impedem a operação.
+const TEAMS = { qualidade: 'Qualidade', desenvolvimento: 'Desenvolvimento' };
+const teamsOf = (u) => String(u.teams || '').split(',').map((s) => s.trim()).filter((s) => TEAMS[s]);
+
+function ticketEmail(t, teamLabel, byName) {
+  const url = process.env.APP_URL ? `${process.env.APP_URL.replace(/\/$/, '')}/#/tickets/${t.number}` : null;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const lastNote = [...t.actions].reverse().find((a) => a.type === 'nota');
+  const rows = [
+    ['Cliente', t.nome_fantasia + (t.cnpj ? ` (${t.cnpj})` : '')],
+    ['Setor', t.sector_name],
+    ['Categoria', [t.category, t.subcategory].filter(Boolean).join(' › ')],
+    ['Prioridade', priorityByKey(t.priority)?.label || t.priority],
+    ['Canal', t.channel],
+    ['ID sessão (LogMeIn)', t.session_id],
+    ['Responsável', t.assignee_name || 'Sem responsável'],
+    ['Aberto por', `${t.created_by_name || '-'} em ${fmtDate(t.created_at)}`],
+    ['Encaminhado por', byName || 'Trello'],
+  ].filter(([, v]) => v);
+  const subject = `[Ticket ${t.number}] Encaminhado para ${teamLabel} — ${t.nome_fantasia} — ${t.title}`;
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1e293b;max-width:680px">
+  <p style="margin:0 0 4px;color:#64748b;font-size:12px">Central de Atendimentos</p>
+  <h2 style="margin:0 0 4px;font-size:18px">Ticket ${esc(t.number)} encaminhado para ${esc(teamLabel)}</h2>
+  <p style="margin:0 0 14px;font-size:15px"><b>${esc(t.title)}</b></p>
+  <table style="border-collapse:collapse;font-size:13px;margin-bottom:16px">${rows
+    .map(([k, v]) => `<tr><td style="padding:3px 14px 3px 0;color:#64748b;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${esc(v)}</td></tr>`)
+    .join('')}</table>
+  <h3 style="margin:0 0 6px;font-size:14px">Descrição do problema</h3>
+  <div style="border-left:3px solid #0b6fb8;padding:6px 12px;background:#f8fafc;margin-bottom:14px">${RichText.toHtml(t.description)}</div>
+  ${lastNote ? `<h3 style="margin:0 0 6px;font-size:14px">Último registro (${esc(lastNote.user_name || '-')})</h3><div style="white-space:pre-wrap;margin-bottom:14px">${esc(lastNote.body)}</div>` : ''}
+  ${t.attachments.length ? `<p style="margin:0 0 14px;color:#64748b">📎 ${t.attachments.length} anexo(s): ${esc(t.attachments.map((a) => a.filename).join(', '))}</p>` : ''}
+  <p style="margin:0">${url ? `<a href="${esc(url)}" style="background:#0b6fb8;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;display:inline-block">Abrir o ticket</a>` : ''}
+  ${t.trello_card_url ? ` &nbsp; <a href="${esc(t.trello_card_url)}" style="color:#0b6fb8">Ver card no Trello</a>` : ''}</p>
+  <p style="margin:16px 0 0;color:#94a3b8;font-size:12px">Você recebeu este e-mail porque faz parte da equipe de ${esc(teamLabel)} na Central de Atendimentos.</p>
+</div>`;
+  const text = [
+    `Ticket ${t.number} encaminhado para ${teamLabel}`,
+    t.title,
+    '',
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    '',
+    'Descrição do problema:',
+    RichText.toPlain(t.description),
+    ...(lastNote ? ['', `Último registro (${lastNote.user_name || '-'}):`, lastNote.body] : []),
+    ...(url ? ['', `Abrir o ticket: ${url}`] : []),
+  ].join('\n');
+  return { subject, html, text };
+}
+
+async function notifyTeam(number, status, byUser) {
+  const team = TEAMS[status] ? status : null;
+  if (!team) return { sent: 0 };
+  const label = TEAMS[team];
+  try {
+    const members = (await db.all('SELECT id, name, email, teams FROM users WHERE active = 1 AND teams IS NOT NULL')).filter((u) => teamsOf(u).includes(team));
+    if (!members.length) return { sent: 0 };
+    for (const m of members) await addFollower(number, m.id).catch(() => {});
+    const t = await getTicket(number);
+    const names = members.map((m) => m.name).join(', ');
+    if (!(await mailer.isConfigured())) {
+      await addSystemAction(t.id, byUser ? byUser.id : null, `Equipe de ${label} adicionada ao acompanhamento (${names}). E-mail não enviado: envio não configurado.`);
+      return { sent: 0 };
+    }
+    const mail = ticketEmail(t, label, byUser && byUser.name);
+    try {
+      await mailer.send({ to: members, ...mail });
+      await addSystemAction(t.id, byUser ? byUser.id : null, `E-mail enviado para a equipe de ${label}: ${names}.`);
+      return { sent: members.length };
+    } catch (err) {
+      console.error(`[e-mail] ticket ${number}:`, err.message);
+      await addSystemAction(t.id, byUser ? byUser.id : null, `Falha ao enviar e-mail para a equipe de ${label}: ${err.message}`);
+      return { sent: 0, error: err.message };
+    }
+  } catch (err) {
+    console.error(`[equipe] ticket ${number}:`, err.message);
+    return { sent: 0, error: err.message };
+  }
 }
 
 async function changeStatus(t, newStatus, user) {
@@ -322,7 +410,13 @@ async function changeStatus(t, newStatus, user) {
     t.id,
   ]);
   await addSystemAction(t.id, user ? user.id : null, `Status alterado: ${statusByKey(t.status).label} → ${statusByKey(newStatus).label}`);
+  if (TEAMS[newStatus]) pendingTeamNotices.push([t.number, newStatus, user]);
   return true;
+}
+// Avisos às equipes ficam na fila até o fim da operação (o e-mail leva o último registro e o card já movido).
+const pendingTeamNotices = [];
+async function flushTeamNotices() {
+  while (pendingTeamNotices.length) await notifyTeam(...pendingTeamNotices.shift());
 }
 
 async function addAction(number, { body, internal, status }, files, user) {
@@ -355,6 +449,7 @@ async function addAction(number, { body, internal, status }, files, user) {
       if (moved) await trello.updateCard(t.trello_card_id, { status, sid: t.sector_id });
     }, t.sector_id);
   }
+  await flushTeamNotices();
 }
 
 async function updateTicket(number, fields, user) {
@@ -446,6 +541,7 @@ async function updateTicket(number, fields, user) {
       if (descChanged) await trello.addComment(t.trello_card_id, commentText(user.name, 'sistema', true, 'Descrição do problema editada (ver descrição do card).', now()));
     }, transferTo ? undefined : sid);
   }
+  await flushTeamNotices();
 }
 
 async function addFollower(number, userId) {
@@ -480,9 +576,14 @@ async function syncFromTrello() {
       const ts = now();
       await db.all('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', [s, ts, isClosed(s) ? ts : null, t.id]);
       await addSystemAction(t.id, null, `Card movido no Trello: ${statusByKey(t.status).label} → ${statusByKey(s).label}`);
+      if (TEAMS[s]) {
+        const n = await db.one('SELECT number FROM tickets WHERE id = ?', [t.id]);
+        pendingTeamNotices.push([n.number, s, null]);
+      }
       updated++;
     }
   }
+  await flushTeamNotices();
   await db.setSetting('trello_last_sync', now());
   await retryPendingAttachments();
   return { updated };
@@ -572,6 +673,7 @@ async function bulkClose(numbers, target, reason, user) {
 
 module.exports = {
   STATUSES,
+  notifyTeam,
   bulkPreview,
   bulkClose,
   reserveTicketNumber,
