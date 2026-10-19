@@ -12,6 +12,7 @@ const tickets = require('./src/tickets');
 const clients = require('./src/clients');
 const catalog = require('./src/catalog');
 const reports = require('./src/reports');
+const mailer = require('./src/mailer');
 const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
 
 const app = express();
@@ -40,7 +41,11 @@ const requireAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : r
 const sectorScope = (req) => (req.user.role === 'admin' ? Number(req.query.sector) || null : Number(req.user.sector_id));
 // Tickets visíveis: administradores filtram por setor; agentes veem só os que abriram ou de que são responsáveis.
 function ticketScope(req, alias = 't.') {
-  if (req.user.role !== 'admin') return { sql: `(${alias}created_by = ? OR ${alias}assignee_id = ?)`, params: [req.user.id, req.user.id] };
+  if (req.user.role !== 'admin')
+    return {
+      sql: `(${alias}created_by = ? OR ${alias}assignee_id = ? OR ${alias}id IN (SELECT ticket_id FROM ticket_followers WHERE user_id = ?))`,
+      params: [req.user.id, req.user.id, req.user.id],
+    };
   const sector = sectorScope(req);
   return sector ? { sql: `${alias}sector_id = ?`, params: [sector] } : null;
 }
@@ -163,8 +168,15 @@ app.put('/api/sectors/:id', requireAdmin, wrap(async (req, res) => {
 
 // ---------- usuários ----------
 app.get('/api/users', wrap(async (req, res) => {
-  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id FROM users ORDER BY name'));
+  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id, teams FROM users ORDER BY name'));
 }));
+
+// Equipes que recebem por e-mail os tickets encaminhados (Qualidade / Desenvolvimento).
+const TEAM_KEYS = ['qualidade', 'desenvolvimento'];
+const cleanTeams = (v) => {
+  const list = (Array.isArray(v) ? v : String(v || '').split(',')).map((s) => String(s).trim()).filter((s) => TEAM_KEYS.includes(s));
+  return list.length ? [...new Set(list)].join(',') : null;
+};
 
 async function validSector(id) {
   if (!Number(id) || !(await catalog.sectorExists(id))) throw fail(400, 'Selecione o setor.');
@@ -180,8 +192,8 @@ app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   const sid = await validSector(sector_id);
   if (trello_username) await validateTrelloUser(trello_username);
   await db.all(
-    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, now()]
+    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, teams, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, cleanTeams(req.body.teams), now()]
   );
   res.json({ ok: true });
 }));
@@ -213,6 +225,7 @@ app.put('/api/users/:id', wrap(async (req, res) => {
     sid,
     id,
   ]);
+  if (req.user.role === 'admin' && req.body.teams !== undefined) await db.all('UPDATE users SET teams = ? WHERE id = ?', [cleanTeams(req.body.teams), id]);
   if (password) {
     if (password.length < 8) throw fail(400, 'Senha deve ter no mínimo 8 caracteres.');
     await db.all('UPDATE users SET password_hash = ? WHERE id = ?', [auth.hashPassword(password), id]);
@@ -455,7 +468,8 @@ app.post('/api/tickets/:number/trello', wrap(async (req, res) => {
 }));
 
 app.get('/api/attachments/:id', wrap(async (req, res) => {
-  const owner = await db.one('SELECT t.sector_id, t.created_by, t.assignee_id FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
+  const ref = await db.one('SELECT t.number FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
+  const owner = ref && (await tickets.getTicket(ref.number));
   if (!owner || !tickets.canAccess(req.user, owner)) throw fail(404, 'Anexo não encontrado.');
   let a;
   try {
@@ -505,6 +519,25 @@ app.get('/api/export.csv', wrap(async (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="atendimentos-${dayPrefix()}.csv"`);
   res.send('﻿' + csv);
+}));
+
+// ---------- e-mails (Brevo) ----------
+app.get('/api/settings/email', requireAdmin, wrap(async (req, res) => {
+  const c = await mailer.config();
+  const teams = await db.all("SELECT name, teams FROM users WHERE active = 1 AND teams IS NOT NULL AND teams <> '' ORDER BY name");
+  res.json({ configured: !!(c.key && c.senderEmail), keySet: !!c.key, senderEmail: c.senderEmail, senderName: c.senderName, fromEnv: c.fromEnv, teams });
+}));
+app.put('/api/settings/email', requireAdmin, wrap(async (req, res) => {
+  res.json(await mailer.save(req.body || {}));
+}));
+app.post('/api/settings/email/test', requireAdmin, wrap(async (req, res) => {
+  await mailer.send({
+    to: [{ email: req.user.email, name: req.user.name }],
+    subject: 'Teste de e-mail — Central de Atendimentos',
+    html: '<p>Este é um e-mail de teste da <b>Central de Atendimentos</b>. Se chegou, o envio para as equipes de Qualidade e Desenvolvimento está funcionando.</p>',
+    text: 'E-mail de teste da Central de Atendimentos. Se chegou, o envio para as equipes de Qualidade e Desenvolvimento está funcionando.',
+  });
+  res.json({ ok: true, to: req.user.email });
 }));
 
 // ---------- Trello ----------

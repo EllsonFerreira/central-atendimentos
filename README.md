@@ -50,6 +50,15 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   rankings (status, tempo parado, categoria, canal, clientes) em barras, colunas ou tabela; desempenho por técnico
   em tabela ou barras; técnico × status em tabela ou mapa de calor.
 
+### Equipes de Qualidade e Desenvolvimento (e-mail)
+
+Em **Equipe → Editar**, marque **Equipe de análise: Qualidade e/ou Desenvolvimento**. Quando um ticket é aberto ou movido
+(pela plataforma, pelo Trello ou em lote) para **Encaminhado p/ Qualidade** ou **Encaminhado p/ Desenvolvimento**, as
+pessoas marcadas naquela equipe entram no **acompanhamento** do ticket (e passam a vê-lo) e recebem um **e-mail** com os
+dados do ticket, a descrição formatada, o último registro e o link. O envio usa o **Brevo** (grátis até 300 e-mails/dia):
+configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou pelas variáveis `BREVO_API_KEY`,
+`MAIL_SENDER_EMAIL` e `MAIL_SENDER_NAME`). Envios e falhas ficam registrados no histórico do ticket.
+
 ### Tema claro e escuro
 
 O botão ☀/☾ na barra superior alterna entre tema claro e escuro, e em **Meu perfil → Aparência** há também a opção
