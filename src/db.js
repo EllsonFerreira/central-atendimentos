@@ -170,6 +170,7 @@ async function init() {
   await addColumn('tickets', 'session_id', 'TEXT'); // ID da sessão de acesso remoto (LogMeIn)
   await addColumn('users', 'sector_id', 'INTEGER');
   await addColumn('users', 'username', 'TEXT'); // login (o e-mail continua no cadastro)
+  await addColumn('attachments', 'url', 'TEXT'); // anexo do tipo link (ex.: vídeo grande no OneDrive)
   await addColumn('users', 'teams', 'TEXT'); // equipes que recebem tickets por e-mail: "qualidade,desenvolvimento"
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {

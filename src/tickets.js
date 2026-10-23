@@ -82,7 +82,7 @@ async function getTicket(number) {
     [t.id]
   );
   t.attachments = await db.all(
-    'SELECT id, action_id, filename, mime, size, trello_attachment_id, created_at FROM attachments WHERE ticket_id = ? ORDER BY id',
+    'SELECT id, action_id, filename, mime, size, url, trello_attachment_id, created_at FROM attachments WHERE ticket_id = ? ORDER BY id',
     [t.id]
   );
   return t;
@@ -142,9 +142,43 @@ async function saveAttachments(ticketId, actionId, files) {
 const EMPTY = Buffer.alloc(0);
 async function pushAttachments(cardId, attachments) {
   for (const a of attachments) {
-    const res = await trello.uploadAttachment(cardId, a);
+    const res = a.url ? await trello.attachUrl(cardId, a) : await trello.uploadAttachment(cardId, a);
     await db.all('UPDATE attachments SET trello_attachment_id = ?, data = ? WHERE id = ?', [res.id, EMPTY, a.id]);
   }
+}
+
+// Links de arquivos grandes (vídeos no OneDrive etc.): ficam como anexos do tipo link.
+// Chegam do formulário como JSON: [{ name, url }].
+function parseLinks(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw || '[]');
+    } catch {
+      throw fail(400, 'Links de anexo inválidos.');
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  if (list.length > 10) throw fail(400, 'No máximo 10 links por envio.');
+  return list.map((l) => {
+    const url = String((l && l.url) || '').trim();
+    if (!/^https:\/\/[^\s]+$/i.test(url) || url.length > 2000) throw fail(400, 'Link de anexo inválido: use o endereço https:// de compartilhamento.');
+    const name = String((l && l.name) || '').trim().slice(0, 200) || decodeURIComponent(url.split('?')[0].split('/').pop() || 'Vídeo');
+    return { name, url };
+  });
+}
+
+async function saveLinks(ticketId, actionId, links) {
+  const saved = [];
+  for (const l of links) {
+    const row = await db.one(
+      `INSERT INTO attachments (ticket_id, action_id, filename, mime, size, data, url, created_at)
+       VALUES (?, ?, ?, 'text/uri-list', 0, ?, ?, ?) RETURNING id`,
+      [ticketId, actionId, l.name, EMPTY, l.url, now()]
+    );
+    saved.push({ id: row.id, filename: l.name, url: l.url });
+  }
+  return saved;
 }
 
 // Libera do banco o conteúdo de anexos que já estão no Trello (registros antigos).
@@ -199,7 +233,7 @@ async function createTrelloCard(number) {
     ]);
     // Anexos que ainda não subiram (abertura e ações anteriores, num reenvio).
     const pending = await db.all(
-      'SELECT id, filename, mime, data FROM attachments WHERE ticket_id = ? AND trello_attachment_id IS NULL ORDER BY id',
+      'SELECT id, filename, mime, data, url FROM attachments WHERE ticket_id = ? AND trello_attachment_id IS NULL ORDER BY id',
       [t.id]
     );
     await pushAttachments(card.id, pending.map((a) => ({ ...a, data: Buffer.from(a.data) })));
@@ -246,6 +280,7 @@ async function createTicket(fields, files, user) {
   const sessionId = sessionRule(channel) ? String(fields.session_id || '').trim().slice(0, 100) : '';
   const category = String(fields.category || '').trim();
   const subcategory = String(fields.subcategory || '').trim();
+  const links = parseLinks(fields.links);
   if (!clientId) throw fail(400, 'Selecione o cliente.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
   if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
@@ -307,6 +342,7 @@ async function createTicket(fields, files, user) {
     [ticket.id, user.id, description, ts]
   );
   await saveAttachments(ticket.id, action.id, files);
+  await saveLinks(ticket.id, action.id, links);
 
   const followerIds = new Set(isAdmin ? [].concat(fields.followers || []).map(Number).filter(Boolean) : [user.id]);
   if (assigneeId) followerIds.add(assigneeId);
@@ -351,7 +387,9 @@ function ticketEmail(t, teamLabel, byName) {
   <h3 style="margin:0 0 6px;font-size:14px">Descrição do problema</h3>
   <div style="border-left:3px solid #0b6fb8;padding:6px 12px;background:#f8fafc;margin-bottom:14px">${RichText.toHtml(t.description)}</div>
   ${lastNote ? `<h3 style="margin:0 0 6px;font-size:14px">Último registro (${esc(lastNote.user_name || '-')})</h3><div style="white-space:pre-wrap;margin-bottom:14px">${esc(lastNote.body)}</div>` : ''}
-  ${t.attachments.length ? `<p style="margin:0 0 14px;color:#64748b">📎 ${t.attachments.length} anexo(s): ${esc(t.attachments.map((a) => a.filename).join(', '))}</p>` : ''}
+  ${t.attachments.length ? `<p style="margin:0 0 14px;color:#64748b">📎 ${t.attachments.length} anexo(s): ${t.attachments
+    .map((a) => (a.url ? `<a href="${esc(a.url)}" style="color:#0b6fb8">🎬 ${esc(a.filename)}</a>` : esc(a.filename)))
+    .join(', ')}</p>` : ''}
   <p style="margin:0">${url ? `<a href="${esc(url)}" style="background:#0b6fb8;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;display:inline-block">Abrir o ticket</a>` : ''}
   ${t.trello_card_url ? ` &nbsp; <a href="${esc(t.trello_card_url)}" style="color:#0b6fb8">Ver card no Trello</a>` : ''}</p>
   <p style="margin:16px 0 0;color:#94a3b8;font-size:12px">Você recebeu este e-mail porque faz parte da equipe de ${esc(teamLabel)} na Central de Atendimentos.</p>
@@ -419,22 +457,24 @@ async function flushTeamNotices() {
   while (pendingTeamNotices.length) await notifyTeam(...pendingTeamNotices.shift());
 }
 
-async function addAction(number, { body, internal, status }, files, user) {
+async function addAction(number, { body, internal, status, links: rawLinks }, files, user) {
   const t = await getTicket(number);
   if (!t) throw fail(404, 'Ticket não encontrado.');
   // Depois de salvo, só administradores mudam o status.
   if (status && user.role !== 'admin') throw fail(403, 'Apenas administradores podem alterar o status do ticket.');
   const text = String(body || '').trim();
-  if (!text && !(files || []).length && !status) throw fail(400, 'Escreva o registro ou anexe um arquivo.');
+  const links = parseLinks(rawLinks);
+  const hasAttach = (files || []).length || links.length;
+  if (!text && !hasAttach && !status) throw fail(400, 'Escreva o registro ou anexe um arquivo.');
 
   let saved = [];
   let ts = now();
-  if (text || (files || []).length) {
+  if (text || hasAttach) {
     const action = await db.one(
       `INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'nota', ?, ?, ?) RETURNING id`,
       [t.id, user.id, internal ? 1 : 0, text || '(anexo)', ts]
     );
-    saved = await saveAttachments(t.id, action.id, files);
+    saved = [...(await saveAttachments(t.id, action.id, files)), ...(await saveLinks(t.id, action.id, links))];
     await db.all('UPDATE tickets SET updated_at = ? WHERE id = ?', [ts, t.id]);
   }
   const moved = status ? await changeStatus(t, status, user) : false;
@@ -611,7 +651,7 @@ async function relabelAllCards() {
 async function retryPendingAttachments() {
   if (!(await trello.hasCredentials())) return 0;
   const rows = await db.all(
-    `SELECT a.id, a.ticket_id, a.filename, a.mime, a.data, t.trello_card_id
+    `SELECT a.id, a.ticket_id, a.filename, a.mime, a.data, a.url, t.trello_card_id
        FROM attachments a JOIN tickets t ON t.id = a.ticket_id
       WHERE a.trello_attachment_id IS NULL AND t.trello_card_id IS NOT NULL ORDER BY a.id LIMIT 50`
   );

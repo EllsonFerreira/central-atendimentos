@@ -195,6 +195,14 @@ async function uploadAttachment(cardId, { filename, mime, data }) {
   return api('POST', `/cards/${cardId}/attachments`, fd);
 }
 
+// Anexo do tipo link (ex.: vídeo no OneDrive): aparece nos anexos do card como link.
+async function attachUrl(cardId, { url, filename }) {
+  const fd = new FormData();
+  fd.append('url', url);
+  fd.append('name', filename);
+  return api('POST', `/cards/${cardId}/attachments`, fd);
+}
+
 async function memberId(username) {
   const u = String(username).replace(/^@/, '').trim();
   if (memberCache.has(u)) return memberCache.get(u);
@@ -265,6 +273,7 @@ module.exports = {
   moveCardToSector,
   addComment,
   uploadAttachment,
+  attachUrl,
   downloadAttachment,
   addMemberToCard,
   removeMemberFromCard,
