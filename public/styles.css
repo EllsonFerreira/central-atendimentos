@@ -447,3 +447,9 @@ dialog h2 { margin-bottom: 14px; }
 .md pre code { background: none; padding: 0; }
 .md a { color: var(--link); text-decoration: underline; }
 .act .body.md { white-space: normal; }
+
+/* anexos do tipo link (vídeos/arquivos grandes no OneDrive) */
+.picker .link-btn { border: none; background: none; color: var(--link); font: inherit; font-size: 12px; cursor: pointer; padding: 6px 0 0; text-decoration: underline; }
+.picker .link-btn:hover { color: var(--primary); }
+.chip-link { background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-ink); }
+.att-link { border-color: var(--accent-line); background: var(--accent-soft); }

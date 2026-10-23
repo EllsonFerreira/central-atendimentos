@@ -117,18 +117,45 @@ function attachPicker(root, pasteTarget) {
   const input = $('input[type=file]', root);
   const list = $('.chips', root);
   const files = [];
+  const links = []; // vídeos/arquivos grandes: link de compartilhamento (OneDrive etc.)
   const draw = () => {
-    list.innerHTML = files
-      .map((f, i) => `<span class="chip">${esc(f.name)} <small>${size(f.size)}</small><button type="button" data-i="${i}" title="Remover">×</button></span>`)
-      .join('');
+    list.innerHTML =
+      files.map((f, i) => `<span class="chip">${esc(f.name)} <small>${size(f.size)}</small><button type="button" data-i="${i}" title="Remover">×</button></span>`).join('') +
+      links.map((l, i) => `<span class="chip chip-link" title="${esc(l.url)}">🎬 ${esc(l.name)} <small>link</small><button type="button" data-l="${i}" title="Remover">×</button></span>`).join('');
   };
   const add = (fl) => {
+    const big = [];
     for (const f of fl) {
-      if (f.size > MAX_FILE) toast(`${f.name}: acima de 10 MB`, 'err');
+      if (f.size > MAX_FILE) big.push(f);
       else files.push(f);
     }
     draw();
+    if (big.length) askLink(big[0], big.length);
   };
+  // Arquivo acima de 10 MB (limite do Trello grátis): pede o link de compartilhamento do OneDrive.
+  const askLink = (file, count = 1) => {
+    const form = dialog(
+      `<h2>${file ? 'Arquivo grande demais para anexar' : 'Adicionar link de vídeo ou arquivo grande'}</h2>
+       ${file ? `<p class="muted" style="margin-top:-6px"><b>${esc(file.name)}</b> tem ${size(file.size)}${count > 1 ? ` (e mais ${count - 1} arquivo(s) acima do limite)` : ''}. O limite para anexar direto é 10 MB.</p>` : ''}
+       <ol class="small" style="margin:0 0 12px;padding-left:18px;line-height:1.6">
+         <li>Suba o arquivo no seu <b>OneDrive</b> (de preferência na pasta "Vídeos de atendimento").</li>
+         <li>Clique com o botão direito no arquivo → <b>Compartilhar</b> → <b>Copiar link</b>.</li>
+         <li>Confira se o link está como <b>"Pessoas em ACS…"</b> (pessoas da empresa) e cole abaixo.</li>
+       </ol>
+       <div class="field"><label>Link de compartilhamento *</label><input name="url" type="url" required placeholder="https://…sharepoint.com/…" autocomplete="off"></div>
+       <div class="field"><label>Nome do arquivo</label><input name="name" value="${esc(file ? file.name : '')}" placeholder="Ex.: vídeo do erro no caixa 2" maxlength="200"></div>
+       <div class="actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" type="submit">Adicionar link</button></div>`,
+      async (d) => {
+        const url = String(d.url || '').trim();
+        if (!/^https:\/\/\S+$/i.test(url)) throw new Error('Cole o endereço completo do link, começando com https://');
+        links.push({ url, name: String(d.name || '').trim() || 'Vídeo' });
+        draw();
+        toast('Link adicionado como anexo.');
+      }
+    );
+    form.url.focus();
+  };
+  $('.link-btn', root).onclick = () => askLink(null);
   zone.onclick = () => input.click();
   input.onchange = () => {
     add(input.files);
@@ -155,14 +182,20 @@ function attachPicker(root, pasteTarget) {
   });
   list.onclick = (e) => {
     const b = e.target.closest('button[data-i]');
-    if (b) {
-      files.splice(Number(b.dataset.i), 1);
-      draw();
-    }
+    const l = e.target.closest('button[data-l]');
+    if (b) files.splice(Number(b.dataset.i), 1);
+    if (l) links.splice(Number(l.dataset.l), 1);
+    if (b || l) draw();
   };
-  return { files, add, clear: () => (files.splice(0), draw()) };
+  // Inclui arquivos e links no envio do formulário.
+  const appendTo = (fd) => {
+    files.forEach((f) => fd.append('files', f, f.name));
+    if (links.length) fd.append('links', JSON.stringify(links));
+  };
+  return { files, links, add, appendTo, clear: () => (files.splice(0), links.splice(0), draw()) };
 }
-const pickerHtml = `<div class="picker"><div class="drop">📎 Clique, arraste arquivos aqui ou cole um print (Ctrl+V) no texto — até 10 MB por arquivo</div><input type="file" multiple hidden><div class="chips"></div></div>`;
+const pickerHtml = `<div class="picker"><div class="drop">📎 Clique, arraste arquivos aqui ou cole um print (Ctrl+V) no texto — até 10 MB por arquivo</div>
+  <button type="button" class="link-btn">🎬 Vídeo ou arquivo maior que 10 MB? Adicionar link do OneDrive</button><input type="file" multiple hidden><div class="chips"></div></div>`;
 
 function dialog(html, onSubmit) {
   const dlg = $('#dlg');
@@ -814,7 +847,7 @@ async function pageNewTicket(main) {
     }
     form.description.value = desc.getMarkdown();
     const fd = new FormData(form);
-    picker.files.forEach((f) => fd.append('files', f, f.name));
+    picker.appendTo(fd);
     try {
       const { number, reserved: usedReservation } = await busy($('button[type=submit]', form), () => api('POST', '/api/tickets', fd));
       S.reservation = null; // número consumido: não liberar ao sair da tela
@@ -854,7 +887,9 @@ async function pageTicket(main, number) {
     list.length
       ? `<div class="atts">${list
           .map((a) =>
-            /^image\/(png|jpe?g|gif|webp|bmp)$/i.test(a.mime)
+            a.url
+              ? `<a class="att-file att-link" href="${esc(a.url)}" target="_blank" rel="noopener" title="Abrir no OneDrive / link externo">🎬 ${esc(a.filename)} <span class="muted">link ↗</span></a>`
+              : /^image\/(png|jpe?g|gif|webp|bmp)$/i.test(a.mime)
               ? `<a href="/api/attachments/${a.id}" target="_blank" title="${esc(a.filename)}"><img src="/api/attachments/${a.id}" alt="${esc(a.filename)}" loading="lazy"></a>`
               : `<a class="att-file" href="/api/attachments/${a.id}" target="_blank">📄 ${esc(a.filename)} <span class="muted">${size(a.size)}</span></a>`
           )
@@ -976,7 +1011,7 @@ async function pageTicket(main, number) {
   actForm.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(actForm);
-    picker.files.forEach((f) => fd.append('files', f, f.name));
+    picker.appendTo(fd);
     try {
       await busy($('button[type=submit]', actForm), () => api('POST', `/api/tickets/${number}/actions`, fd));
       toast('Registro adicionado.');
