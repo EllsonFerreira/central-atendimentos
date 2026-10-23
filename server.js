@@ -441,7 +441,7 @@ app.post('/api/tickets/:number/actions', upload.array('files'), wrap(async (req,
   await ticketFor(req);
   await tickets.addAction(
     req.params.number,
-    { body: req.body.body, internal: req.body.internal === '1', status: req.body.status || null },
+    { body: req.body.body, internal: req.body.internal === '1', status: req.body.status || null, links: req.body.links },
     fixNames(req.files),
     req.user
   );
@@ -471,6 +471,8 @@ app.get('/api/attachments/:id', wrap(async (req, res) => {
   const ref = await db.one('SELECT t.number FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?', [Number(req.params.id)]);
   const owner = ref && (await tickets.getTicket(ref.number));
   if (!owner || !tickets.canAccess(req.user, owner)) throw fail(404, 'Anexo não encontrado.');
+  const link = owner.attachments.find((x) => x.id === Number(req.params.id) && x.url);
+  if (link) return res.redirect(link.url); // anexo do tipo link (vídeo no OneDrive etc.)
   let a;
   try {
     a = await tickets.attachmentContent(req.params.id);
