@@ -154,15 +154,28 @@ async function techLabelId(user, sid) {
   return (await api('POST', '/labels', { name, color, idBoard: board })).id;
 }
 
-// Etiquetas do card: prioridade + técnico responsável.
-async function cardLabels({ priority, assignee }, sid) {
-  return [await labelIdFor(priority, sid), await techLabelId(assignee, sid)].filter(Boolean);
+// Etiqueta "Revenda" (atendimento de revenda); criada no quadro do setor na primeira vez.
+async function revendaLabelId(sid) {
+  const key = sk('trello_label_revenda', sid);
+  const saved = await db.getSetting(key);
+  if (saved) return saved;
+  const board = await boardId(sid);
+  const labels = await api('GET', `/boards/${board}/labels?fields=name`);
+  const found = labels.find((l) => normalize(l.name) === 'revenda');
+  const id = found ? found.id : (await api('POST', '/labels', { name: 'Revenda', color: 'black', idBoard: board })).id;
+  await db.setSetting(key, id);
+  return id;
 }
 
-async function createCard({ status, priority, assignee, name, desc, sid }) {
+// Etiquetas do card: prioridade + técnico responsável (+ "Revenda" quando for atendimento de revenda).
+async function cardLabels({ priority, assignee, revenda }, sid) {
+  return [await labelIdFor(priority, sid), await techLabelId(assignee, sid), revenda ? await revendaLabelId(sid) : null].filter(Boolean);
+}
+
+async function createCard({ status, priority, assignee, revenda, name, desc, sid }) {
   const idList = await listIdFor(status, sid);
   if (!idList) throw new Error(`Lista do Trello para o status "${status}" não configurada neste setor.`);
-  return api('POST', '/cards', { idList, name, desc, idLabels: await cardLabels({ priority, assignee }, sid), pos: 'top' });
+  return api('POST', '/cards', { idList, name, desc, idLabels: await cardLabels({ priority, assignee, revenda }, sid), pos: 'top' });
 }
 
 // `labels` = { priority, assignee } recalcula as etiquetas do card.

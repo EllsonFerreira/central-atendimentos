@@ -90,10 +90,13 @@ async function getTicket(number) {
 
 const cardName = (t) => `[${t.number}] ${t.nome_fantasia} — ${t.title}`;
 const assigneeOf = (t) => (t.assignee_id ? { id: t.assignee_id, name: t.assignee_name } : null);
+// Etiquetas do card no Trello: prioridade, técnico e "Revenda".
+const labelsOf = (t) => ({ priority: t.priority, assignee: assigneeOf(t), revenda: !!Number(t.is_revenda) });
 
 function cardDesc(t) {
   const lines = [
     `**Ticket:** ${t.number}`,
+    Number(t.is_revenda) ? `**🔁 Atendimento de revenda**${t.end_client ? `  |  **Cliente final:** ${t.end_client}` : ''}` : null,
     `**Cliente (nome fantasia):** ${t.nome_fantasia}`,
     t.razao_social || t.cnpj ? `**Razão social / CNPJ:** ${t.razao_social || '-'} / ${t.cnpj || '-'}` : null,
     `**Solicitante:** ${t.requester_name || '-'}${t.requester_contact ? ` (${t.requester_contact})` : ''}`,
@@ -222,6 +225,7 @@ async function createTrelloCard(number) {
       status: t.status,
       priority: t.priority,
       assignee: assigneeOf(t),
+      revenda: !!Number(t.is_revenda),
       name: cardName(t),
       desc: cardDesc(t),
       sid,
@@ -281,6 +285,9 @@ async function createTicket(fields, files, user) {
   const category = String(fields.category || '').trim();
   const subcategory = String(fields.subcategory || '').trim();
   const links = parseLinks(fields.links);
+  // Atendimento de revenda: a revenda é o cliente do ticket; "cliente final" é opcional.
+  const isRevenda = ['1', 'true', 'on', true, 1].includes(fields.is_revenda);
+  const endClient = isRevenda ? String(fields.end_client || '').trim().slice(0, 200) || null : null;
   if (!clientId) throw fail(400, 'Selecione o cliente.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
   if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
@@ -343,6 +350,7 @@ async function createTicket(fields, files, user) {
   );
   await saveAttachments(ticket.id, action.id, files);
   await saveLinks(ticket.id, action.id, links);
+  if (isRevenda) await db.all('UPDATE tickets SET is_revenda = 1, end_client = ? WHERE id = ?', [endClient, ticket.id]);
 
   const followerIds = new Set(isAdmin ? [].concat(fields.followers || []).map(Number).filter(Boolean) : [user.id]);
   if (assigneeId) followerIds.add(assigneeId);
@@ -529,6 +537,13 @@ async function updateTicket(number, fields, user) {
   }
   if (fields.priority && fields.priority !== t.priority && priorityByKey(fields.priority))
     set('priority', fields.priority, `Prioridade: ${priorityByKey(t.priority).label} → ${priorityByKey(fields.priority).label}`);
+  // Atendimento de revenda (administradores ajustam depois, se o agente esquecer de marcar).
+  if (fields.is_revenda !== undefined) {
+    const on = ['1', 'true', 'on', true, 1].includes(fields.is_revenda) ? 1 : 0;
+    if (on !== Number(t.is_revenda || 0)) set('is_revenda', on, on ? 'Marcado como atendimento de revenda' : 'Desmarcado como atendimento de revenda');
+    const ec = on ? String(fields.end_client || '').trim().slice(0, 200) || null : null;
+    if (ec !== (t.end_client || null)) set('end_client', ec, `Cliente final: ${ec || '-'}`);
+  }
   // Transferência de setor (só administradores): categoria/subcategoria do setor antigo deixam de valer.
   let transferTo = null;
   if (fields.sector_id !== undefined && Number(fields.sector_id) && Number(fields.sector_id) !== Number(t.sector_id)) {
@@ -567,12 +582,12 @@ async function updateTicket(number, fields, user) {
     const sid = fresh.sector_id;
     await trelloSafe(t.id, async () => {
       if (transferTo) {
-        await trello.moveCardToSector(t.trello_card_id, { status: fresh.status, labels: { priority: fresh.priority, assignee: assigneeOf(fresh) }, sid });
+        await trello.moveCardToSector(t.trello_card_id, { status: fresh.status, labels: labelsOf(fresh), sid });
       }
       await trello.updateCard(t.trello_card_id, {
         name: cardName(fresh),
         desc: cardDesc(fresh),
-        labels: transferTo ? undefined : { priority: fresh.priority, assignee: assigneeOf(fresh) },
+        labels: transferTo ? undefined : labelsOf(fresh),
         status: moved && !transferTo ? fresh.status : undefined,
         sid,
       });
@@ -639,7 +654,7 @@ async function relabelAllCards() {
   let updated = 0;
   for (const t of rows) {
     await trelloSafe(t.id, async () => {
-      await trello.updateCard(t.trello_card_id, { labels: { priority: t.priority, assignee: assigneeOf(t) }, sid: t.sector_id });
+      await trello.updateCard(t.trello_card_id, { labels: labelsOf(t), sid: t.sector_id });
       if (t.assignee_trello) await trello.addMemberToCard(t.trello_card_id, t.assignee_trello, t.sector_id);
       updated++;
     }, t.sector_id);
@@ -721,6 +736,7 @@ module.exports = {
   canAccess,
   relabelAllCards,
   attachmentContent,
+  addSystemAction,
   purgeUploadedAttachments,
   retryPendingAttachments,
   getTicket,

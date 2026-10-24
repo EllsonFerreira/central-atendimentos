@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS attachments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_ticket ON attachments(ticket_id);
+CREATE TABLE IF NOT EXISTS ticket_shares (
+  id ${ID},
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_shares_ticket ON ticket_shares(ticket_id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -171,6 +181,8 @@ async function init() {
   await addColumn('users', 'sector_id', 'INTEGER');
   await addColumn('users', 'username', 'TEXT'); // login (o e-mail continua no cadastro)
   await addColumn('attachments', 'url', 'TEXT'); // anexo do tipo link (ex.: vídeo grande no OneDrive)
+  await addColumn('tickets', 'is_revenda', 'INTEGER NOT NULL DEFAULT 0'); // atendimento de revenda
+  await addColumn('tickets', 'end_client', 'TEXT'); // cliente final atendido pela revenda (opcional)
   await addColumn('users', 'teams', 'TEXT'); // equipes que recebem tickets por e-mail: "qualidade,desenvolvimento"
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
