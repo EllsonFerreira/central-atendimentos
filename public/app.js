@@ -532,6 +532,8 @@ async function pageDashboard(main) {
 }
 
 const revTag = (t) => (Number(t.is_revenda) ? ' <span class="tag tag-revenda">Revenda</span>' : '');
+// Data de abertura (fixa) — diferente de "Atualizado", que muda a cada registro/alteração.
+const openedAt = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function ticketTable(rows, opts = {}) {
   if (!rows.length) return '<div class="empty">Nenhum ticket encontrado.</div>';
   // Versão enxuta (card de meia largura no Painel): ticket/responsável, assunto/cliente, status/atualizado.
@@ -542,11 +544,11 @@ function ticketTable(rows, opts = {}) {
         (t) => `<tr class="click" data-go="#/tickets/${t.number}">
         <td><span class="mono">${t.number}</span><div class="muted small">${esc(t.assignee_name || 'Sem responsável')}</div></td>
         <td><div class="t-title">${esc(t.title)}${revTag(t)}</div><div class="muted small">${esc(t.nome_fantasia)}</div></td>
-        <td>${badge(t.status)}<div class="muted small" title="${fmt(t.updated_at)}">${rel(t.updated_at)}</div></td></tr>`
+        <td>${badge(t.status)}<div class="muted small" title="Aberto em ${fmt(t.created_at)} · atualizado em ${fmt(t.updated_at)}">aberto ${openedAt(t.created_at)} · atualiz. ${rel(t.updated_at)}</div></td></tr>`
       )
       .join('')}</tbody></table></div>`;
   return `<div class="table-wrap"><table class="table"><thead><tr>
-      <th>Ticket</th><th>Assunto / Cliente</th><th>Status</th><th class="hide-sm">Prioridade</th><th class="hide-sm">Responsável</th><th class="hide-sm">Atualizado</th><th></th>
+      <th>Ticket</th><th>Assunto / Cliente</th><th>Status</th><th class="hide-sm">Prioridade</th><th class="hide-sm">Responsável</th><th class="hide-sm">Aberto em</th><th class="hide-sm">Atualizado</th><th></th>
     </tr></thead><tbody>
     ${rows
       .map(
@@ -556,6 +558,7 @@ function ticketTable(rows, opts = {}) {
         <td>${badge(t.status)}</td>
         <td class="hide-sm">${prio(t.priority)}</td>
         <td class="hide-sm">${esc(t.assignee_name || '—')}</td>
+        <td class="hide-sm small" style="white-space:nowrap" title="${fmt(t.created_at)}">${openedAt(t.created_at)}</td>
         <td class="hide-sm muted small" title="${fmt(t.updated_at)}">${rel(t.updated_at)}</td>
         <td>${t.trello_card_url ? `<a href="${esc(t.trello_card_url)}" target="_blank" rel="noopener" title="Abrir card no Trello" onclick="event.stopPropagation()">Trello ↗</a>` : ''}</td>
       </tr>`
@@ -870,20 +873,20 @@ async function pageNewTicket(main) {
   };
 }
 
-// ---------- compartilhar com a revenda ----------
+// ---------- compartilhar com o cliente / revenda ----------
 // Link de consulta (somente leitura, sem login), válido por 45 dias e renovável; pode ir por e-mail.
 async function shareDialog(t, after) {
   const info = await api('GET', `/api/tickets/${t.number}/share`);
   let share = info.share;
   const day = (iso) => new Date(iso).toLocaleDateString('pt-BR');
   const form = dialog(
-    `<h2>Compartilhar com a revenda</h2>
-     <p class="muted small" style="margin-top:-6px">A revenda abre o link sem login e vê a descrição, os registros do atendimento (sem as notas internas) e os anexos.</p>
+    `<h2>${Number(t.is_revenda) ? 'Compartilhar com a revenda' : 'Compartilhar com o cliente'}</h2>
+     <p class="muted small" style="margin-top:-6px">Quem recebe o link abre sem login e vê a descrição, os registros do atendimento (sem as notas internas) e os anexos.</p>
      <div id="shareBox"></div>
-     <div class="box-warn card pad small" style="margin:10px 0">🎬 <b>Vídeos no OneDrive:</b> para a revenda conseguir abrir, o link do vídeo precisa estar como
+     <div class="box-warn card pad small" style="margin:10px 0">🎬 <b>Vídeos no OneDrive:</b> para quem é de fora da empresa conseguir abrir, o link do vídeo precisa estar como
        <b>"Qualquer pessoa com o link"</b> (links "Pessoas em ACS…" só abrem para quem é da empresa).</div>
      <div class="field"><label>Enviar o link por e-mail para</label>
-       <div style="display:flex;gap:6px"><input name="to" type="email" value="${esc(info.client_email)}" placeholder="email@revenda.com.br"><button type="button" class="btn ghost" id="shareMail">Enviar</button></div></div>
+       <div style="display:flex;gap:6px"><input name="to" type="email" value="${esc(info.client_email)}" placeholder="email@cliente.com.br"><button type="button" class="btn ghost" id="shareMail">Enviar</button></div></div>
      <div class="actions" style="justify-content:space-between"><button type="button" class="btn ghost danger-text" id="shareRevoke">Cancelar link</button><button type="button" class="btn" data-close>Fechar</button></div>`,
     async () => {}
   );
@@ -973,7 +976,7 @@ async function pageTicket(main, number) {
       <div style="text-align:right">
         <div style="margin-bottom:8px">${badge(t.status)} ${prio(t.priority)}</div>
         <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
-          ${Number(t.is_revenda) ? '<button class="btn sm" id="shareBtn">🔗 Compartilhar com a revenda</button>' : ''}
+          <button class="btn sm" id="shareBtn">🔗 ${Number(t.is_revenda) ? 'Compartilhar com a revenda' : 'Compartilhar com o cliente'}</button>
           ${t.trello_card_url ? `<a class="btn ghost sm" href="${esc(t.trello_card_url)}" target="_blank" rel="noopener">Abrir card no Trello ↗</a>` : `<button class="btn ghost sm" id="toTrello">Enviar ao Trello</button>`}
         </div>
         ${t.trello_error ? `<div class="trello-err">Última falha no Trello: ${esc(t.trello_error)}</div>` : ''}
