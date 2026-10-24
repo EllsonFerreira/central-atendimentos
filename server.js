@@ -13,6 +13,7 @@ const clients = require('./src/clients');
 const catalog = require('./src/catalog');
 const reports = require('./src/reports');
 const mailer = require('./src/mailer');
+const shares = require('./src/shares');
 const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
 
 const app = express();
@@ -130,7 +131,57 @@ app.post('/api/integracao/clientes', wrap(async (req, res) => {
   res.json(await clients.importClients(list, { update: !(req.body && req.body.atualizar === false) }));
 }));
 
+// ---------- consulta pública do ticket (link compartilhado com a revenda) ----------
+// Somente leitura, sem login. Sem indexação, sem cache e sem scripts.
+const PUBLIC_HEADERS = {
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+app.get('/p/:token', wrap(async (req, res) => {
+  res.set(PUBLIC_HEADERS);
+  const found = await shares.byToken(req.params.token);
+  if (!found) return res.status(404).type('html').send(shares.expiredPage);
+  res.type('html').send(shares.renderPage(found));
+}));
+app.get('/p/:token/anexo/:id', wrap(async (req, res) => {
+  res.set(PUBLIC_HEADERS);
+  let a;
+  try {
+    a = await shares.attachment(req.params.token, req.params.id);
+  } catch (err) {
+    throw err.status ? err : fail(502, 'Não foi possível buscar o anexo.');
+  }
+  if (!a) return res.status(404).type('html').send(shares.expiredPage);
+  if (a.redirect) return res.redirect(a.redirect);
+  const inlineSafe = /^image\/(png|jpe?g|gif|webp|bmp)$/i.test(a.mime) || a.mime === 'application/pdf';
+  res.setHeader('Content-Type', inlineSafe ? a.mime : 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${inlineSafe ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`);
+  res.send(a.data);
+}));
+
 app.use('/api', wrap(requireAuth));
+
+// Compartilhar o ticket com a revenda (qualquer pessoa que tem acesso ao ticket).
+const originOf = (req) => `${req.protocol}://${req.get('host')}`;
+app.get('/api/tickets/:number/share', wrap(async (req, res) => {
+  await ticketFor(req);
+  res.json(await shares.info(req.params.number, originOf(req)));
+}));
+app.post('/api/tickets/:number/share', wrap(async (req, res) => {
+  await ticketFor(req);
+  res.json(await shares.share(req.params.number, req.user, originOf(req)));
+}));
+app.delete('/api/tickets/:number/share', wrap(async (req, res) => {
+  await ticketFor(req);
+  res.json(await shares.revoke(req.params.number, req.user));
+}));
+app.post('/api/tickets/:number/share/email', wrap(async (req, res) => {
+  await ticketFor(req);
+  res.json(await shares.email(req.params.number, req.body && req.body.to, req.user, originOf(req)));
+}));
 
 app.get('/api/me', (req, res) => res.json(req.user));
 
@@ -303,6 +354,7 @@ app.get('/api/tickets', wrap(async (req, res) => {
   else if (assignee === 'none') where.push('t.assignee_id IS NULL');
   else if (assignee) where.push('t.assignee_id = ?') && params.push(Number(assignee));
   if (client) where.push('t.client_id = ?') && params.push(Number(client));
+  if (req.query.revenda === '1') where.push('t.is_revenda = 1');
   // Período pela data de abertura (AAAA-MM-DD, horário de Brasília).
   const { from, to } = req.query;
   if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) where.push('t.created_at >= ?') && params.push(new Date(`${from}T00:00:00-03:00`).toISOString());
@@ -314,7 +366,7 @@ app.get('/api/tickets', wrap(async (req, res) => {
   }
   const rows = await db.all(
     `SELECT t.id, t.number, t.title, t.status, t.priority, t.category, t.subcategory, t.created_at, t.updated_at, t.trello_card_url,
-            t.sector_id, c.nome_fantasia, a.name AS assignee_name
+            t.sector_id, t.is_revenda, t.end_client, c.nome_fantasia, a.name AS assignee_name
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY t.updated_at DESC LIMIT 500`,
@@ -493,6 +545,7 @@ app.get('/api/export.csv', wrap(async (req, res) => {
   const exportWhere = [];
   const exportParams = [];
   if (scope) exportWhere.push(scope.sql) && exportParams.push(...scope.params);
+  if (req.query.revenda === '1') exportWhere.push('t.is_revenda = 1');
   const { from, to, assignee } = req.query;
   if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) exportWhere.push('t.created_at >= ?') && exportParams.push(new Date(`${from}T00:00:00-03:00`).toISOString());
   if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) exportWhere.push('t.created_at <= ?') && exportParams.push(new Date(`${to}T23:59:59.999-03:00`).toISOString());
@@ -500,13 +553,14 @@ app.get('/api/export.csv', wrap(async (req, res) => {
   else if (Number(assignee)) exportWhere.push('t.assignee_id = ?') && exportParams.push(Number(assignee));
   const rows = await db.all(
     `SELECT t.number, s.name AS setor, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.subcategory, t.channel,
-            t.session_id, t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url
+            t.session_id, t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url,
+            t.is_revenda, t.end_client
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
        LEFT JOIN sectors s ON s.id = t.sector_id
       ${exportWhere.length ? 'WHERE ' + exportWhere.join(' AND ') : ''} ORDER BY t.number`,
     exportParams
   );
-  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello'];
+  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello', 'Atendimento de revenda', 'Cliente final'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const date = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: process.env.APP_TZ || 'America/Sao_Paulo' }) : '');
   const label = (list, k) => (list.find((x) => x.key === k) || { label: k }).label;
@@ -516,6 +570,7 @@ app.get('/api/export.csv', wrap(async (req, res) => {
     priority: label(PRIORITIES, r.priority),
     created_at: date(r.created_at),
     closed_at: date(r.closed_at),
+    is_revenda: Number(r.is_revenda) ? 'Sim' : 'Não',
   }));
   const csv = [header, ...data.map((r) => Object.values(r))].map((r) => r.map(esc).join(';')).join('\r\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

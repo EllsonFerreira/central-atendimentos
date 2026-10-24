@@ -50,6 +50,22 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   rankings (status, tempo parado, categoria, canal, clientes) em barras, colunas ou tabela; desempenho por técnico
   em tabela ou barras; técnico × status em tabela ou mapa de calor.
 
+### Atendimento de revenda e compartilhamento
+
+- Na abertura do ticket, **☑ Atendimento de revenda**: a revenda (cadastrada como cliente) é o cliente do ticket; o campo
+  **Cliente final atendido** é opcional. Administradores podem marcar/desmarcar depois nas propriedades.
+- Aparece como etiqueta **Revenda** no ticket, nas listas (filtro **Somente revenda**), no card do Trello e no CSV
+  (colunas "Atendimento de revenda" e "Cliente final") — base para os relatórios por revenda.
+- **🔗 Compartilhar com a revenda** (agentes e administradores): gera um link de consulta, **somente leitura e sem login**
+  (`/p/<código>`), com dados do ticket, descrição, registros (**sem notas internas**), mudanças de status e anexos/vídeos.
+  Vale **45 dias**, pode ser **renovado** (mesmo link) ou **cancelado**, e pode ser enviado por **e-mail** (Brevo).
+  Tudo fica registrado no histórico do ticket.
+
+### Vídeos e arquivos acima de 10 MB
+
+O Trello grátis aceita até 10 MB por anexo. Para arquivos maiores, a plataforma pede o **link de compartilhamento do
+OneDrive** (ou use o botão "🎬 Vídeo ou arquivo maior que 10 MB?"). O link entra como anexo do ticket e do card.
+
 ### Equipes de Qualidade e Desenvolvimento (e-mail)
 
 Em **Equipe → Editar**, marque **Equipe de análise: Qualidade e/ou Desenvolvimento**. Quando um ticket é aberto ou movido
