@@ -453,3 +453,8 @@ dialog h2 { margin-bottom: 14px; }
 .picker .link-btn:hover { color: var(--primary); }
 .chip-link { background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-ink); }
 .att-link { border-color: var(--accent-line); background: var(--accent-soft); }
+
+/* atendimento de revenda */
+.tag.tag-revenda { background: color-mix(in srgb, #7c3aed 16%, var(--card)); color: color-mix(in srgb, #7c3aed var(--badge-ink), #fff); margin-left: 6px; }
+.revenda-box { background: var(--soft); border: 1px dashed var(--line); border-radius: 6px; padding: 8px 10px; }
+.danger-text { color: var(--danger) !important; }

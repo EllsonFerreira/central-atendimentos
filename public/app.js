@@ -531,6 +531,7 @@ async function pageDashboard(main) {
   }
 }
 
+const revTag = (t) => (Number(t.is_revenda) ? ' <span class="tag tag-revenda">Revenda</span>' : '');
 function ticketTable(rows, opts = {}) {
   if (!rows.length) return '<div class="empty">Nenhum ticket encontrado.</div>';
   // Versão enxuta (card de meia largura no Painel): ticket/responsável, assunto/cliente, status/atualizado.
@@ -540,7 +541,7 @@ function ticketTable(rows, opts = {}) {
       .map(
         (t) => `<tr class="click" data-go="#/tickets/${t.number}">
         <td><span class="mono">${t.number}</span><div class="muted small">${esc(t.assignee_name || 'Sem responsável')}</div></td>
-        <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}</div></td>
+        <td><div class="t-title">${esc(t.title)}${revTag(t)}</div><div class="muted small">${esc(t.nome_fantasia)}</div></td>
         <td>${badge(t.status)}<div class="muted small" title="${fmt(t.updated_at)}">${rel(t.updated_at)}</div></td></tr>`
       )
       .join('')}</tbody></table></div>`;
@@ -551,7 +552,7 @@ function ticketTable(rows, opts = {}) {
       .map(
         (t) => `<tr class="click" data-go="#/tickets/${t.number}">
         <td class="mono">${t.number}</td>
-        <td><div class="t-title">${esc(t.title)}</div><div class="muted small">${esc(t.nome_fantasia)}${t.category ? ' · ' + esc(t.category) : ''}${t.subcategory ? ' › ' + esc(t.subcategory) : ''}${isAdmin() && !viewSector() ? ` · <b>${esc(sectorName(t.sector_id))}</b>` : ''}</div></td>
+        <td><div class="t-title">${esc(t.title)}${revTag(t)}</div><div class="muted small">${esc(t.nome_fantasia)}${t.end_client ? ' → ' + esc(t.end_client) : ''}${t.category ? ' · ' + esc(t.category) : ''}${t.subcategory ? ' › ' + esc(t.subcategory) : ''}${isAdmin() && !viewSector() ? ` · <b>${esc(sectorName(t.sector_id))}</b>` : ''}</div></td>
         <td>${badge(t.status)}</td>
         <td class="hide-sm">${prio(t.priority)}</td>
         <td class="hide-sm">${esc(t.assignee_name || '—')}</td>
@@ -602,7 +603,7 @@ async function pageTickets(main, params) {
     period === 'todos' ? 'em todas as datas' : period === 'custom' ? (from === to ? `em ${fmtDay(from)}` : `de ${fmtDay(from)} a ${fmtDay(to)}`) : TICKET_PERIOD_TEXT[period];
   main.innerHTML = `
     <div class="head"><h1>${esc(title)} <span class="muted small">(${rows.length}${rows.length >= 500 ? '+' : ''} · abertos ${esc(periodText)})</span></h1>
-      <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector(from ? new URLSearchParams({ from, to }) : '')}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
+      <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector(new URLSearchParams({ ...(from ? { from, to } : {}), ...(params.get('revenda') === '1' ? { revenda: '1' } : {}) }))}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
     <div class="card">
       <form class="filters" id="filters">
         <input name="q" placeholder="Número do ticket" inputmode="search" value="${esc(params.get('q') || '')}" aria-label="Número do ticket">
@@ -613,6 +614,7 @@ async function pageTickets(main, params) {
             ? `<select name="assignee" aria-label="Responsável"><option value="">Todos os responsáveis</option><option value="me" ${assignee === 'me' ? 'selected' : ''}>Meus</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${userOpts(assignee, undefined, viewSector())}</select>`
             : assignee === 'me' ? '<input type="hidden" name="assignee" value="me">' : ''
         }
+        <select name="revenda" aria-label="Tipo de atendimento"><option value="">Todos os atendimentos</option><option value="1" ${params.get('revenda') === '1' ? 'selected' : ''}>Somente revenda</option></select>
         <select name="p" aria-label="Data de abertura">${opts(TICKET_PERIODS, period)}</select>
         <span class="f-dates" ${period === 'custom' ? '' : 'hidden'}><input type="date" name="from" value="${from || ''}" aria-label="De"><input type="date" name="to" value="${to || ''}" aria-label="Até"></span>
         <button class="btn ghost" type="submit">Filtrar</button>
@@ -630,6 +632,7 @@ async function pageTickets(main, params) {
     else if (d.status) p.set('status', d.status);
     if (d.priority) p.set('priority', d.priority);
     if (d.assignee) p.set('assignee', d.assignee);
+    if (d.revenda) p.set('revenda', '1');
     if (params.get('client')) p.set('client', params.get('client'));
     if (d.p === 'custom') p.set('from', d.from || ymd(new Date())), p.set('to', d.to || d.from || ymd(new Date()));
     else if (d.p !== 'hoje') p.set('p', d.p);
@@ -762,6 +765,10 @@ async function pageNewTicket(main) {
               <input type="hidden" name="client_id"><div class="ac-list" hidden></div></div>
             <button type="button" class="btn ghost" id="newClient">+ Cliente</button></div>
           <div id="clientInfo" class="client-info muted small"></div></div>
+        <div class="field revenda-box">
+          <label class="check"><input type="checkbox" name="is_revenda" value="1"> <b>Atendimento de revenda</b> <span class="muted small">(selecione a revenda no campo Cliente)</span></label>
+          <div id="endClientBox" hidden style="margin-top:8px"><label>Cliente final atendido <span class="muted">(opcional)</span></label>
+            <input name="end_client" maxlength="200" placeholder="Nome ou CNPJ do cliente da revenda, se for o caso"></div></div>
         <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn) <span id="sessionReq">*</span></label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
         <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
         <div class="field"><label id="descLabel">Descrição completa do problema *</label>
@@ -822,6 +829,10 @@ async function pageNewTicket(main) {
   };
   form.channel.addEventListener('change', syncSession);
   syncSession();
+  form.is_revenda.onchange = () => {
+    $('#endClientBox').hidden = !form.is_revenda.checked;
+    if (!form.is_revenda.checked) form.end_client.value = '';
+  };
   const showClient = (c) => {
     $('#clientInfo').innerHTML = c
       ? `✔ ${esc([c.razao_social, c.cnpj].filter(Boolean).join(' · '))}${c.razao_social || c.cnpj ? '<br>' : ''}
@@ -859,6 +870,52 @@ async function pageNewTicket(main) {
   };
 }
 
+// ---------- compartilhar com a revenda ----------
+// Link de consulta (somente leitura, sem login), válido por 45 dias e renovável; pode ir por e-mail.
+async function shareDialog(t, after) {
+  const info = await api('GET', `/api/tickets/${t.number}/share`);
+  let share = info.share;
+  const day = (iso) => new Date(iso).toLocaleDateString('pt-BR');
+  const form = dialog(
+    `<h2>Compartilhar com a revenda</h2>
+     <p class="muted small" style="margin-top:-6px">A revenda abre o link sem login e vê a descrição, os registros do atendimento (sem as notas internas) e os anexos.</p>
+     <div id="shareBox"></div>
+     <div class="box-warn card pad small" style="margin:10px 0">🎬 <b>Vídeos no OneDrive:</b> para a revenda conseguir abrir, o link do vídeo precisa estar como
+       <b>"Qualquer pessoa com o link"</b> (links "Pessoas em ACS…" só abrem para quem é da empresa).</div>
+     <div class="field"><label>Enviar o link por e-mail para</label>
+       <div style="display:flex;gap:6px"><input name="to" type="email" value="${esc(info.client_email)}" placeholder="email@revenda.com.br"><button type="button" class="btn ghost" id="shareMail">Enviar</button></div></div>
+     <div class="actions" style="justify-content:space-between"><button type="button" class="btn ghost danger-text" id="shareRevoke">Cancelar link</button><button type="button" class="btn" data-close>Fechar</button></div>`,
+    async () => {}
+  );
+  const draw = () => {
+    $('#shareBox', form).innerHTML = share
+      ? `<div style="display:flex;gap:6px"><input id="shareUrl" readonly value="${esc(share.url)}" class="mono" style="font-size:12px"><button type="button" class="btn" id="shareCopy">Copiar</button></div>
+         <div class="muted small" style="margin-top:6px">Válido até <b>${day(share.expires_at)}</b>. <a href="#" id="shareRenew">Renovar por mais 45 dias</a></div>`
+      : `<button type="button" class="btn" id="shareCreate">Gerar link de consulta (válido por 45 dias)</button>`;
+    $('#shareRevoke', form).hidden = !share;
+    const create = $('#shareCreate', form);
+    if (create) create.onclick = () => busy(create, () => api('POST', `/api/tickets/${t.number}/share`)).then((s) => ((share = s), draw(), toast('Link gerado.'))).catch(fail);
+    const copy = $('#shareCopy', form);
+    if (copy) copy.onclick = () => navigator.clipboard.writeText(share.url).then(() => toast('Link copiado.'), () => ($('#shareUrl', form).select(), toast('Selecionado: use Ctrl+C.')));
+    const renew = $('#shareRenew', form);
+    if (renew)
+      renew.onclick = (e) => {
+        e.preventDefault();
+        api('POST', `/api/tickets/${t.number}/share`).then((s) => ((share = s), draw(), toast(`Renovado até ${day(s.expires_at)}.`))).catch(fail);
+      };
+  };
+  draw();
+  $('#shareMail', form).onclick = (e) =>
+    busy(e.target, () => api('POST', `/api/tickets/${t.number}/share/email`, { to: form.to.value }))
+      .then((r) => ((share = r.share), draw(), toast(`Link enviado para ${r.to}.`)))
+      .catch(fail);
+  $('#shareRevoke', form).onclick = () => {
+    if (!confirm('Cancelar o link? Quem tiver o link não conseguirá mais abrir o atendimento.')) return;
+    api('DELETE', `/api/tickets/${t.number}/share`).then(() => ((share = null), draw(), toast('Link cancelado.'))).catch(fail);
+  };
+  $('#dlg').addEventListener('close', after, { once: true });
+}
+
 // ---------- detalhe do ticket ----------
 // Para agentes as propriedades são só leitura: depois de salvo, só a gestão altera status, responsável etc.
 function agentProps(t) {
@@ -872,6 +929,7 @@ function agentProps(t) {
       ${row('Prioridade', prio(t.priority))}
       ${row('Categoria', esc([t.category, t.subcategory].filter(Boolean).join(' › ') || '—'))}
       ${row('Responsável', esc(t.assignee_name || 'Sem responsável'))}
+      ${Number(t.is_revenda) ? row('Revenda', `Sim${t.end_client ? ` · cliente final ${esc(t.end_client)}` : ''}`) : ''}
     </dl>
     <div class="muted small" style="margin-top:10px">Você pode editar a descrição (✎ Editar), registrar o atendimento e incluir anexos.
       Status, responsável e os demais campos são alterados pela gestão.</div>
@@ -910,11 +968,14 @@ async function pageTicket(main, number) {
       <div>
         <div class="num mono">#${t.number}</div>
         <h1>${esc(t.title)}</h1>
-        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span> ${esc(t.nome_fantasia)}${t.session_id ? ` · Sessão LogMeIn <b class="mono">${esc(t.session_id)}</b>` : ''} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
+        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span>${Number(t.is_revenda) ? ' <span class="tag tag-revenda">Revenda</span>' : ''} ${esc(t.nome_fantasia)}${t.end_client ? ` · cliente final <b>${esc(t.end_client)}</b>` : ''}${t.session_id ? ` · Sessão LogMeIn <b class="mono">${esc(t.session_id)}</b>` : ''} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
       </div>
       <div style="text-align:right">
         <div style="margin-bottom:8px">${badge(t.status)} ${prio(t.priority)}</div>
-        ${t.trello_card_url ? `<a class="btn ghost sm" href="${esc(t.trello_card_url)}" target="_blank" rel="noopener">Abrir card no Trello ↗</a>` : `<button class="btn ghost sm" id="toTrello">Enviar ao Trello</button>`}
+        <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+          ${Number(t.is_revenda) ? '<button class="btn sm" id="shareBtn">🔗 Compartilhar com a revenda</button>' : ''}
+          ${t.trello_card_url ? `<a class="btn ghost sm" href="${esc(t.trello_card_url)}" target="_blank" rel="noopener">Abrir card no Trello ↗</a>` : `<button class="btn ghost sm" id="toTrello">Enviar ao Trello</button>`}
+        </div>
         ${t.trello_error ? `<div class="trello-err">Última falha no Trello: ${esc(t.trello_error)}</div>` : ''}
       </div>
     </div>
@@ -950,6 +1011,8 @@ async function pageTicket(main, number) {
           }
           <div class="row"><div class="field"><label>Status</label><select name="status">${statusOpts(t.status)}</select></div>
             <div class="field"><label>Prioridade</label><select name="priority">${prioOpts(t.priority)}</select></div></div>
+          <div class="field"><label class="check"><input type="checkbox" name="is_revenda" value="1" ${Number(t.is_revenda) ? 'checked' : ''}> Atendimento de revenda</label>
+            <input name="end_client" maxlength="200" value="${esc(t.end_client || '')}" placeholder="Cliente final (opcional)" style="margin-top:6px" ${Number(t.is_revenda) ? '' : 'hidden'}></div>
           <div class="field"><label>Categoria</label><select name="category">${categoryOpts(t.sector_id, t.category)}</select></div>
           <div class="field"><label>Subcategoria</label><select name="subcategory"></select></div>
           ${
@@ -1028,9 +1091,15 @@ async function pageTicket(main, number) {
       cats.sectorChanged();
       propForm.assignee_id.innerHTML = userOpts(propForm.assignee_id.value, 'Sem responsável', propSector());
     };
+  propForm.is_revenda.onchange = () => {
+    propForm.end_client.hidden = !propForm.is_revenda.checked;
+  };
+  const shareBtn = $('#shareBtn');
+  if (shareBtn) shareBtn.onclick = () => shareDialog(t, reload);
   propForm.onsubmit = async (e) => {
     e.preventDefault();
     const data = formData(e.target);
+    data.is_revenda = propForm.is_revenda.checked ? '1' : '0'; // caixa desmarcada não entra no formulário
     if (admin && Number(data.sector_id) !== Number(t.sector_id)) {
       if (!confirm(`Transferir o ticket para o setor ${sectorName(data.sector_id)}? O card vai para o quadro do Trello desse setor.`)) return;
     }
