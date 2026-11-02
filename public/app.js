@@ -221,7 +221,11 @@ async function showAuth() {
   S.me = null;
   const { needsSetup } = await api('GET', '/api/setup-status');
   $('#app').innerHTML = `
-    <div class="auth"><div class="card">
+    <div class="auth">
+      <span class="deco d1"></span><span class="deco l1"></span><span class="deco l2"></span><span class="deco d2"></span>
+      <svg class="deco diag" viewBox="0 0 260 280" aria-hidden="true"><line x1="0" y1="100" x2="180" y2="280"/><line x1="0" y1="135" x2="145" y2="280"/><line x1="0" y1="170" x2="110" y2="280"/></svg>
+      <div class="card">
+      <div class="auth-logo"><img src="/logo-acs.png" alt="ACS — Automação Comercial e Sistemas"></div>
       <h1>Central de Atendimentos</h1>
       <p>${needsSetup ? 'Primeiro acesso: crie o usuário administrador.' : 'Entre com sua conta da equipe.'}</p>
       <form id="authForm">
@@ -231,6 +235,7 @@ async function showAuth() {
         <div class="field"><label>Senha${needsSetup ? ' (mín. 8 caracteres)' : ''}</label><input name="password" type="password" required minlength="${needsSetup ? 8 : 1}" autocomplete="${needsSetup ? 'new-password' : 'current-password'}"></div>
         <button class="btn" type="submit">${needsSetup ? 'Criar administrador' : 'Entrar'}</button>
       </form>
+      <div class="auth-foot">Seja <em>ACS</em>ertivo!</div>
     </div></div>`;
   $('#authForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -376,7 +381,11 @@ function renderShell() {
   $('#app').innerHTML = `
     <div class="shell">
       <aside class="side" id="side">
-        <div class="brand"><i>✓</i><span class="lbl">Central de Atendimentos</span></div>
+        <div class="brand">
+          <div class="logo-plate"><img src="/logo-acs.png" alt="ACS — Automação Comercial e Sistemas"></div>
+          <span class="lbl">Central de Atendimentos</span>
+          <span class="mark" title="ACS · Central de Atendimentos">ACS</span>
+        </div>
         <div class="sector-pick">${
           admin
             ? `<select id="sectorSel" title="Setor em exibição">${sectorOpts(S.viewSector, 'Todos os setores')}</select>`
@@ -398,6 +407,7 @@ function renderShell() {
           ${admin ? navLink('#/config', 'config', 'gear', 'Configurações / Trello') : ''}
           ${navLink('#/perfil', 'perfil', 'profile', 'Meu perfil')}
         </nav>
+        <div class="slogan">Seja <em>ACS</em>ertivo!</div>
         <div class="foot">
           <span class="avatar" title="${esc(S.me.name)}">${esc(initials)}</span>
           <span class="who lbl"><b>${esc(S.me.name)}</b>${admin ? 'Administrador' : 'Agente'}</span>
@@ -414,6 +424,7 @@ function renderShell() {
           <a class="btn" href="#/novo">+ Novo ticket</a>
         </header>
         <section id="main"></section>
+        <footer class="app-foot no-print"><span class="l">ACS · Automação Comercial e Sistemas</span><span class="slogan">Seja <em>ACS</em>ertivo!</span><span class="r">www.acssoft.com.br</span></footer>
       </div>
     </div>`;
   $('#sideToggle').onclick = toggleSide;
@@ -1650,7 +1661,7 @@ function matrixView(r, ctx, view) {
     let style = '';
     if (heat && n) {
       const p = Math.round(12 + 78 * (n / (s.closed ? maxClosed : maxOpen)));
-      style = ` style="background:color-mix(in srgb, var(--series-1) ${p}%, transparent)${p > 55 ? ';color:#fff' : ''}"`;
+      style = ` style="background:color-mix(in srgb, var(--brand) ${p}%, transparent)${p > 55 ? ';color:#fff' : ''}"`;
     }
     if (!n) return `<td class="num${heat ? ' heat' : ''}"><span class="muted">0</span></td>`;
     const href = s.closed ? null : `#/tickets?p=todos&assignee=${row.id ?? 'none'}&status=${s.key}`;
@@ -1670,7 +1681,7 @@ function matrixView(r, ctx, view) {
 }
 const heatLegend = (r, view) =>
   view === 'calor'
-    ? `<div class="legend heat-legend">Menos ${[12, 31, 51, 70, 90].map((p) => `<i class="sw" style="background:color-mix(in srgb, var(--series-1) ${p}%, transparent)"></i>`).join('')} Mais</div>`
+    ? `<div class="legend heat-legend">Menos ${[12, 31, 51, 70, 90].map((p) => `<i class="sw" style="background:color-mix(in srgb, var(--brand) ${p}%, transparent)"></i>`).join('')} Mais</div>`
     : '';
 
 // ---------- dashboards (widgets) do Painel e dos Relatórios ----------
