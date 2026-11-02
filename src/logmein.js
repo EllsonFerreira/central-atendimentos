@@ -336,20 +336,17 @@ const view = (s) => ({
 const SELECT = `SELECT s.*, u.name AS user_name, c.nome_fantasia AS client_name
   FROM logmein_sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN clients c ON c.id = s.client_id`;
 
-// Agente: os próprios rascunhos pendentes. Administrador: todos (inclusive os sem técnico identificado).
-async function list(user) {
+// Cada um vê os próprios rascunhos pendentes; o administrador pode ver os de todos os técnicos (para cobrar o registro).
+async function list(user, { all = false } = {}) {
   const rows =
-    user.role === 'admin'
+    user.role === 'admin' && all
       ? await db.all(`${SELECT} WHERE s.status = 'pendente' ORDER BY s.started_at DESC`)
       : await db.all(`${SELECT} WHERE s.status = 'pendente' AND s.user_id = ? ORDER BY s.started_at DESC`, [user.id]);
   return rows.map(view);
 }
 
 async function pendingCount(user) {
-  const r =
-    user.role === 'admin'
-      ? await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND (user_id = ? OR user_id IS NULL)", [user.id])
-      : await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND user_id = ?", [user.id]);
+  const r = await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND user_id = ?", [user.id]);
   return r.n;
 }
 
