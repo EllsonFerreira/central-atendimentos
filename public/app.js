@@ -2416,7 +2416,7 @@ Content-Type: application/json
           ? c.recent
               .map(
                 (r) => `<div class="cat-item"><b class="mono">${esc(r.session_id)}</b> · ${esc(fmt(r.started_at))} · técnico ${esc(r.user_name || `ID ${r.tech_id || '?'} sem cadastro`)}
-                  · ${esc({ pendente: 'aguardando registro', convertido: `ticket ${r.ticket_number}`, descartado: 'descartada' }[r.status] || r.status)}${r.ended_at ? ' · encerrada' : ''}
+                  · ${esc({ pendente: 'aguardando registro', convertido: `ticket ${r.ticket_number}`, descartado: 'descartada', ignorado: 'ignorada (técnico sem ID na Equipe)' }[r.status] || r.status)}${r.ended_at ? ' · encerrada' : ''}
                   <pre class="code" style="margin:6px 0 0;max-height:160px">${esc(Object.entries(r.raw).filter(([, v]) => v).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`).join('\n'))}</pre></div>`
               )
               .join('')
