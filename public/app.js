@@ -2421,6 +2421,12 @@ Content-Type: application/json
               )
               .join('')
           : '<span class="muted">Nenhum envio recebido ainda.</span>';
+        // Tentativas com o código errado ou faltando: indicam endereço colado errado no LogMeIn.
+        $('#lmiRecent').innerHTML += c.rejected.length
+          ? `<div class="box-warn card pad" style="margin-top:10px"><b>Tentativas recusadas (código do endereço não confere):</b>
+              ${c.rejected.map((r) => `<div>${esc(fmt(r.at))} · código com ${r.code_length} caracteres${r.code_length ? (r.start_matches ? ' (o início confere: provavelmente cortado ou com algo a mais)' : ' (diferente do atual)') : ' (sem código)'} · campos: ${esc(r.fields.join(', ') || '—')}</div>`).join('')}
+              <div class="muted">Copie de novo o endereço acima e cole nos dois campos do LogMeIn.</div></div>`
+          : '';
       })
       .catch(() => {});
   loadLogmein();
