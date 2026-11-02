@@ -130,9 +130,10 @@ async function receive(body) {
   const raw = JSON.stringify(f);
   if (!existing) {
     const userId = await techUser(f);
+    // Técnico sem ID cadastrado na Equipe (não registra tickets aqui): a sessão é só registrada, sem rascunho.
     await db.all(
       `INSERT INTO logmein_sessions (session_id, tech_id, tech_name, user_id, customer_name, customer_fields, client_id, notes, work_time, raw, status, started_at, ended_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         sessionId,
         pick(f, 'techid') || null,
@@ -144,6 +145,7 @@ async function receive(body) {
         pick(f, 'notes') || null,
         duration(f) || null,
         raw,
+        userId ? 'pendente' : 'ignorado',
         ts,
         ended ? ts : null,
         ts,
