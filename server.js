@@ -193,7 +193,7 @@ app.get(LOGMEIN_PATH + ':secret', wrap(async (req, res) => {
 app.use('/api', wrap(requireAuth));
 
 // Sessões do LogMeIn que viraram rascunho de ticket.
-app.get('/api/logmein', wrap(async (req, res) => res.json(await logmein.list(req.user))));
+app.get('/api/logmein', wrap(async (req, res) => res.json(await logmein.list(req.user, { all: req.query.todos === '1' }))));
 app.get('/api/logmein/config', requireAdmin, wrap(async (req, res) => {
   res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.secret()), recent: await logmein.recent(), rejected: await logmein.rejected() });
 }));
