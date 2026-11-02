@@ -205,6 +205,7 @@ async function init() {
   await addColumn('tickets', 'end_client', 'TEXT'); // cliente final atendido pela revenda (opcional)
   await addColumn('users', 'teams', 'TEXT'); // equipes que recebem tickets por e-mail: "qualidade,desenvolvimento"
   await addColumn('users', 'logmein_tech_id', 'TEXT'); // ID do técnico no LogMeIn Rescue (liga as sessões ao técnico)
+  await addColumn('logmein_sessions', 'transferred_by', 'TEXT'); // técnico anterior quando a sessão muda de técnico
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
     for (const [i, name] of DEFAULT_SECTORS.entries()) await all('INSERT INTO sectors (name, sort, created_at) VALUES (?, ?, ?)', [name, i, ts]);
