@@ -531,6 +531,7 @@ app.post('/api/tickets', upload.array('files'), wrap(async (req, res) => {
   const draft = req.body.logmein_draft ? await logmein.checkDraft(req.body.logmein_draft, req.user) : null;
   const number = await tickets.createTicket(req.body, fixNames(req.files), req.user);
   if (draft) await logmein.markConverted(draft.id, number);
+  else await logmein.linkManual(req.user, number);
   res.json({ number, reserved: String(req.body.reserved_number || '') === number });
 }));
 

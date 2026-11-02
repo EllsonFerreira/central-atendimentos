@@ -98,6 +98,11 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   Não vai para o Trello. Depende de **"Omitir texto da conversa da publicação em uma URL"** ficar desmarcado no Rescue.
 - **Transferido por:** o Rescue não manda esse campo; a Central lê do registro da conversa a linha "Sessão de entrada a
   partir de: Fulano. Comentário: …" e preenche "Fulano: comentário", como na coluna do Console Técnico.
+- **Ticket aberto manualmente** (Novo ticket) com o ID de uma sessão do próprio técnico: o rascunho dele daquela sessão
+  sai da lista sozinho e fica ligado ao ticket (a conversa e a duração entram nele no fim). Rascunhos de outros técnicos
+  da mesma sessão não mudam.
+- **Visão:** cada um vê só as próprias sessões; administradores têm "Ver de todos os técnicos", com o total pendente
+  por técnico, para cobrar os registros.
 - Sessão transferida ou devolvida à fila: **cada técnico que pegou a sessão tem o próprio rascunho** (o do novo técnico
   traz "Transferido por"); nada sai da lista de ninguém sozinho. Os dois podem abrir ticket com o mesmo ID de sessão
   (ex.: técnico registra a diferença de caixa e o fiscal, a nota de devolução) ou descartar.
