@@ -324,6 +324,15 @@ const view = (s) => ({
   customer_name: s.customer_name,
   customer_fields: JSON.parse(s.customer_fields || '[]'),
   rescue_lines: rescueLines(s),
+  // Linhas da conversa já recebidas (o formulário avisa que ela será registrada no ticket).
+  chat_lines: (() => {
+    try {
+      const c = JSON.parse(s.raw || '{}').chatlog;
+      return c ? c.split(/\r?\n/).filter((l) => l.trim()).length : 0;
+    } catch {
+      return 0;
+    }
+  })(),
   client_id: s.client_id,
   client_name: s.client_name || null,
   notes: s.notes,
