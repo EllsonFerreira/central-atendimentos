@@ -30,6 +30,31 @@ async function checkSecret(given) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// Tentativas com código errado (diagnóstico): guarda só hora, tamanho do código, se o início confere e os nomes dos campos.
+async function logRejected(given, contentType, body) {
+  const s = await secret();
+  const g = String(given || '');
+  let list = [];
+  try {
+    list = JSON.parse((await db.getSetting('logmein_rejected')) || '[]');
+  } catch {}
+  list.unshift({
+    at: now(),
+    code_length: g.length,
+    start_matches: g.slice(0, 6) === s.slice(0, 6),
+    content_type: String(contentType || '').slice(0, 80),
+    fields: body && typeof body === 'object' ? Object.keys(body).slice(0, 30) : typeof body === 'string' ? ['(texto/XML)'] : [],
+  });
+  await db.setSetting('logmein_rejected', JSON.stringify(list.slice(0, 10)));
+}
+async function rejected() {
+  try {
+    return JSON.parse((await db.getSetting('logmein_rejected')) || '[]');
+  } catch {
+    return [];
+  }
+}
+
 // ---------- leitura do envio (formulário HTTP POST ou XML) ----------
 const decodeXml = (s) =>
   s
@@ -261,4 +286,4 @@ async function recent(limit = 10) {
   return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
 }
 
-module.exports = { secret, rotateSecret, checkSecret, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, recent };
+module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, recent };
