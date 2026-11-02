@@ -82,6 +82,20 @@ dados do ticket, a descrição formatada, o último registro e o link. O envio u
 configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou pelas variáveis `BREVO_API_KEY`,
 `MAIL_SENDER_EMAIL` e `MAIL_SENDER_NAME`). Envios e falhas ficam registrados no histórico do ticket.
 
+### LogMeIn Rescue: sessões viram tickets pré-prontos
+
+- No cadastro da **Equipe**, cada técnico recebe o **ID do técnico no LogMeIn Rescue**.
+- Em **Configurações → 6. LogMeIn Rescue** fica o endereço (com código secreto) para colar no Admin Center do Rescue
+  (grupo de técnicos → Configurações → Exportação de dados da sessão → enviar para URL **no início e no fim** da sessão).
+- Cada sessão chega em **Sessões LogMeIn** (menu, com contador e aviso) do técnico, como **rascunho**: sem número, sem card
+  no Trello e fora dos relatórios. **Abrir ticket** traz canal de acesso remoto, ID da sessão, cliente reconhecido (CNPJ ou
+  nome informado no Rescue), responsável e o início da descrição; o técnico completa categoria, status e o problema.
+  O botão **↗** abre em outra aba, para registrar vários atendimentos ao mesmo tempo. Sessões de teste podem ser descartadas.
+- Quando a sessão termina, a duração e as anotações do técnico no Rescue entram no rascunho ou, se o ticket já foi aberto,
+  no histórico do ticket.
+- Sessão de um ID de técnico sem cadastro aparece para os administradores, que a atribuem a alguém.
+- Configurações mostra os **últimos envios recebidos**, com os campos que o Rescue mandou (para conferência).
+
 ### Identidade visual ACS
 
 Telas, página do link do cliente e e-mails seguem o padrão dos relatórios da ACS: vermelho `#E30613`, preto/grafite,

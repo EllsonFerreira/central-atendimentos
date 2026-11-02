@@ -14,6 +14,7 @@ const catalog = require('./src/catalog');
 const reports = require('./src/reports');
 const mailer = require('./src/mailer');
 const shares = require('./src/shares');
+const logmein = require('./src/logmein');
 const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
 
 const app = express();
@@ -162,7 +163,38 @@ app.get('/p/:token/anexo/:id', wrap(async (req, res) => {
   res.send(a.data);
 }));
 
+// ---------- LogMeIn Rescue (Post-to-URL) ----------
+// O Rescue não faz login: o endereço leva um código secreto (Configurações → LogMeIn).
+// Aceita formulário HTTP POST ou XML; responde só "OK" para não expor nada.
+const LOGMEIN_PATH = '/integracoes/logmein/';
+app.post(
+  LOGMEIN_PATH + ':secret',
+  express.urlencoded({ extended: false, limit: '2mb' }),
+  express.text({ type: ['text/xml', 'application/xml', 'text/plain'], limit: '2mb' }),
+  wrap(async (req, res) => {
+    if (!(await logmein.checkSecret(req.params.secret))) return res.status(404).type('text').send('Not found');
+    await logmein.receive(req.body);
+    res.type('text').send('OK');
+  })
+);
+app.get(LOGMEIN_PATH + ':secret', wrap(async (req, res) => {
+  if (!(await logmein.checkSecret(req.params.secret))) return res.status(404).type('text').send('Not found');
+  res.type('text').send('Central de Atendimentos: endereço do LogMeIn Rescue ativo (use POST).');
+}));
+
 app.use('/api', wrap(requireAuth));
+
+// Sessões do LogMeIn que viraram rascunho de ticket.
+app.get('/api/logmein', wrap(async (req, res) => res.json(await logmein.list(req.user))));
+app.get('/api/logmein/config', requireAdmin, wrap(async (req, res) => {
+  res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.secret()), recent: await logmein.recent() });
+}));
+app.post('/api/logmein/config/rotate', requireAdmin, wrap(async (req, res) => {
+  res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.rotateSecret()) });
+}));
+app.get('/api/logmein/:id', wrap(async (req, res) => res.json(await logmein.get(req.params.id, req.user))));
+app.delete('/api/logmein/:id', wrap(async (req, res) => res.json(await logmein.discard(req.params.id, req.user))));
+app.put('/api/logmein/:id/assign', requireAdmin, wrap(async (req, res) => res.json(await logmein.assign(req.params.id, req.body && req.body.user_id))));
 
 // Compartilhar o ticket com a revenda (qualquer pessoa que tem acesso ao ticket).
 const originOf = (req) => `${req.protocol}://${req.get('host')}`;
@@ -219,8 +251,16 @@ app.put('/api/sectors/:id', requireAdmin, wrap(async (req, res) => {
 
 // ---------- usuários ----------
 app.get('/api/users', wrap(async (req, res) => {
-  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id, teams FROM users ORDER BY name'));
+  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id, teams, logmein_tech_id FROM users ORDER BY name'));
 }));
+
+// ID do técnico no LogMeIn Rescue: único por pessoa (é por ele que a sessão chega ao técnico certo).
+async function cleanLogmeinId(v, exceptId = 0) {
+  const id = String(v || '').trim().slice(0, 50);
+  if (!id) return null;
+  if (await db.one('SELECT id FROM users WHERE logmein_tech_id = ? AND id <> ?', [id, exceptId])) throw fail(400, `O ID do LogMeIn ${id} já está em outro cadastro da equipe.`);
+  return id;
+}
 
 // Equipes que recebem por e-mail os tickets encaminhados (Qualidade / Desenvolvimento).
 const TEAM_KEYS = ['qualidade', 'desenvolvimento'];
@@ -242,9 +282,10 @@ app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   if (await db.one('SELECT id FROM users WHERE email = ?', [email.trim().toLowerCase()])) throw fail(400, 'E-mail já cadastrado.');
   const sid = await validSector(sector_id);
   if (trello_username) await validateTrelloUser(trello_username);
+  const logmeinId = await cleanLogmeinId(req.body.logmein_tech_id);
   await db.all(
-    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, teams, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, cleanTeams(req.body.teams), now()]
+    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, teams, logmein_tech_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, cleanTeams(req.body.teams), logmeinId, now()]
   );
   res.json({ ok: true });
 }));
@@ -277,6 +318,8 @@ app.put('/api/users/:id', wrap(async (req, res) => {
     id,
   ]);
   if (req.user.role === 'admin' && req.body.teams !== undefined) await db.all('UPDATE users SET teams = ? WHERE id = ?', [cleanTeams(req.body.teams), id]);
+  if (req.user.role === 'admin' && req.body.logmein_tech_id !== undefined)
+    await db.all('UPDATE users SET logmein_tech_id = ? WHERE id = ?', [await cleanLogmeinId(req.body.logmein_tech_id, id), id]);
   if (password) {
     if (password.length < 8) throw fail(400, 'Senha deve ter no mínimo 8 caracteres.');
     await db.all('UPDATE users SET password_hash = ? WHERE id = ?', [auth.hashPassword(password), id]);
@@ -393,6 +436,7 @@ app.get('/api/tickets/stats', wrap(async (req, res) => {
     mine: mine.n,
     unassigned: unassigned.n,
     today: today.n,
+    logmein: await logmein.pendingCount(req.user),
   });
 }));
 
@@ -475,7 +519,10 @@ app.post('/api/tickets/reserve/release', wrap(async (req, res) => {
 }));
 
 app.post('/api/tickets', upload.array('files'), wrap(async (req, res) => {
+  // Aberto a partir de uma sessão do LogMeIn: o rascunho precisa ser do usuário e estar pendente.
+  const draft = req.body.logmein_draft ? await logmein.checkDraft(req.body.logmein_draft, req.user) : null;
   const number = await tickets.createTicket(req.body, fixNames(req.files), req.user);
+  if (draft) await logmein.markConverted(draft.id, number);
   res.json({ number, reserved: String(req.body.reserved_number || '') === number });
 }));
 
