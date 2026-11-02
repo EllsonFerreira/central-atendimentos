@@ -79,12 +79,17 @@ function parse(body) {
 }
 
 const pick = (f, ...keys) => keys.map((k) => f[k]).find((v) => v) || '';
-// Campos que o cliente preenche no formulário do Rescue (nome, empresa, e-mail, problema…).
+// Formulário do cliente no canal "Canal Suporte ACS" (confirmado na sessão de teste de 02/11/2026).
+const FIELD_LABELS = { cfield0: 'Nome', cfield1: 'Empresa', cfield2: 'Telefone', cfield3: 'Problema', cfield4: 'CNPJ' };
+// Campos que o cliente preencheu, já com o nome do campo ("Empresa: Posto X").
 const customerFields = (f) =>
   Object.keys(f)
     .filter((k) => /^cfield\d+$/.test(k) && f[k])
     .sort()
-    .map((k) => f[k]);
+    .map((k) => (FIELD_LABELS[k] ? `${FIELD_LABELS[k]}: ${f[k]}` : f[k]));
+// Para reconhecer o cliente: CNPJ primeiro, depois a empresa, depois o restante.
+// (o nome da pessoa não entra, para não confundir com o nome de um cliente)
+const matchValues = (f) => (f.cfield4 || f.cfield1 ? [f.cfield4, f.cfield1] : Object.keys(f).filter((k) => /^cfield\d+$/.test(k)).map((k) => f[k])).filter(Boolean);
 
 const norm = (s) =>
   String(s || '')
@@ -149,7 +154,7 @@ async function receive(body) {
   if (!sessionId) throw fail(400, 'SessionID ausente.');
   const ts = now();
   // No início o Rescue manda anotações, tempo de trabalho etc. vazios; preenchidos indicam o fim da sessão.
-  const ended = !!pick(f, 'closingtime', 'endtime', 'notes', 'chatlog') || !zero(f.worktime);
+  const ended = !!pick(f, 'closingtime', 'endtime', 'notes', 'note', 'chatlog') || !zero(f.worktime);
   const existing = await db.one('SELECT * FROM logmein_sessions WHERE session_id = ?', [sessionId]);
   const values = customerFields(f);
   const raw = JSON.stringify(f);
@@ -164,10 +169,10 @@ async function receive(body) {
         pick(f, 'techid') || null,
         pick(f, 'techname', 'techdescr', 'techssoid') || null,
         userId,
-        values[0] || pick(f, 'customername', 'name') || null,
+        pick(f, 'cfield1', 'cfield0', 'customername', 'name') || null,
         JSON.stringify(values),
-        await suggestClient(values),
-        pick(f, 'notes') || null,
+        await suggestClient(matchValues(f)),
+        pick(f, 'notes', 'note') || null,
         duration(f) || null,
         raw,
         userId ? 'pendente' : 'ignorado',
@@ -180,7 +185,7 @@ async function receive(body) {
     return { ok: true, created: true };
   }
   // Segundo envio (fim da sessão): completa o rascunho; se já virou ticket, registra no ticket.
-  const notes = pick(f, 'notes') || existing.notes;
+  const notes = pick(f, 'notes', 'note') || existing.notes;
   const work = duration(f) || existing.work_time;
   await db.all('UPDATE logmein_sessions SET notes = ?, work_time = ?, raw = ?, ended_at = ?, updated_at = ? WHERE id = ?', [
     notes || null,
@@ -213,6 +218,13 @@ const view = (s) => ({
   user_name: s.user_name || null,
   customer_name: s.customer_name,
   customer_fields: JSON.parse(s.customer_fields || '[]'),
+  problem: (() => {
+    try {
+      return JSON.parse(s.raw || '{}').cfield3 || '';
+    } catch {
+      return '';
+    }
+  })(),
   client_id: s.client_id,
   client_name: s.client_name || null,
   notes: s.notes,
