@@ -93,7 +93,8 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   O botão **↗** abre em outra aba, para registrar vários atendimentos ao mesmo tempo. Sessões de teste podem ser descartadas.
 - Quando a sessão termina, a duração e as anotações do técnico no Rescue entram no rascunho ou, se o ticket já foi aberto,
   no histórico do ticket.
-- Sessão de um ID de técnico sem cadastro aparece para os administradores, que a atribuem a alguém.
+- Sessão de técnico sem ID cadastrado na Equipe é **ignorada** (só fica registrada nos últimos envios recebidos): quem não
+  registra tickets aqui não gera rascunhos.
 - Configurações mostra os **últimos envios recebidos**, com os campos que o Rescue mandou (para conferência).
 
 ### Identidade visual ACS
