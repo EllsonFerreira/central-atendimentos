@@ -205,6 +205,9 @@ async function attachmentContent(id) {
   return { filename: a.filename, mime: a.mime, data };
 }
 
+// Registro com a conversa do LogMeIn Rescue (gravado pela integração; não vai para o Trello).
+const LOGMEIN_CHAT = /^Registro da conversa do LogMeIn Rescue/;
+
 async function addSystemAction(ticketId, userId, body) {
   await db.all('INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, ?, 1, ?, ?)', [
     ticketId,
@@ -241,8 +244,8 @@ async function createTrelloCard(number) {
       [t.id]
     );
     await pushAttachments(card.id, pending.map((a) => ({ ...a, data: Buffer.from(a.data) })));
-    // Ações após a abertura viram comentários (relevante no reenvio).
-    for (const a of t.actions.filter((x) => x.type !== 'abertura')) {
+    // Ações após a abertura viram comentários (relevante no reenvio). A conversa do LogMeIn fica só na Central.
+    for (const a of t.actions.filter((x) => x.type !== 'abertura' && !LOGMEIN_CHAT.test(x.body || ''))) {
       await trello.addComment(card.id, commentText(a.user_name, a.type, a.internal, a.body, a.created_at));
     }
     const usernames = new Set([t.assignee_trello, ...t.followers.map((f) => f.trello_username)].filter(Boolean));

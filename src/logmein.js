@@ -74,7 +74,11 @@ function parse(body) {
   } else if (body && typeof body === 'object') {
     for (const [k, v] of Object.entries(body)) out[String(k).toLowerCase()] = String(Array.isArray(v) ? v[0] : v ?? '').trim();
   }
-  for (const k of Object.keys(out)) if (out[k].length > MAX_FIELD) out[k] = out[k].slice(0, MAX_FIELD) + '…';
+  // A conversa vai inteira para o ticket (prova em caso de contestação); os demais campos têm limite.
+  for (const k of Object.keys(out)) {
+    const max = k === 'chatlog' ? 500000 : MAX_FIELD;
+    if (out[k].length > max) out[k] = out[k].slice(0, max) + '…';
+  }
   return out;
 }
 
@@ -272,7 +276,26 @@ async function receive(body) {
     await logEndOnTicket({ ...existing, notes, work_time: work, raw: JSON.stringify(merged) });
   // A sessão terminou: os rascunhos dos técnicos anteriores também passam a "encerrada" (continuam na lista de cada um).
   await db.all('UPDATE logmein_sessions SET ended_at = ?, updated_at = ? WHERE session_id = ? AND id <> ? AND ended_at IS NULL', [ts, ts, sessionId, existing.id]);
+  // Conversa completa em cada ticket já aberto a partir desta sessão (os rascunhos recebem ao virar ticket).
+  if (merged.chatlog)
+    for (const row of await db.all("SELECT * FROM logmein_sessions WHERE session_id = ? AND status = 'convertido'", [sessionId])) await logChat(row, merged.chatlog);
   return { ok: true, created: false };
+}
+
+// Registro comum no ticket (aparece também no link do cliente; não vai para o Trello), uma vez por ticket.
+async function logChat(row, chat) {
+  if (!chat || Number(row.chat_logged) || !row.ticket_number) return;
+  const t = await db.one('SELECT id FROM tickets WHERE number = ?', [row.ticket_number]);
+  if (!t) return;
+  const ts = now();
+  await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'nota', 0, ?, ?)", [
+    t.id,
+    row.user_id,
+    `Registro da conversa do LogMeIn Rescue (sessão ${row.session_id}):\n\n${chat}`,
+    ts,
+  ]);
+  await db.all('UPDATE tickets SET updated_at = ? WHERE id = ?', [ts, t.id]);
+  await db.all('UPDATE logmein_sessions SET chat_logged = 1 WHERE id = ?', [row.id]);
 }
 
 async function logEndOnTicket(s) {
@@ -367,6 +390,18 @@ async function markConverted(id, number) {
   if (!s) return;
   await db.all("UPDATE logmein_sessions SET status = 'convertido', ticket_number = ?, updated_at = ? WHERE id = ?", [number, now(), s.id]);
   if (s.ended_at && (s.notes || s.work_time)) await logEndOnTicket({ ...s, ticket_number: number });
+  // Sessão já encerrada: a conversa (que chega no envio do fim, no registro de quem encerrou) vai para o ticket.
+  if (s.ended_at) {
+    const rows = await db.all('SELECT raw FROM logmein_sessions WHERE session_id = ? ORDER BY updated_at DESC', [s.session_id]);
+    const chat = rows.map((r) => {
+      try {
+        return JSON.parse(r.raw || '{}').chatlog;
+      } catch {
+        return '';
+      }
+    }).find(Boolean);
+    await logChat({ ...s, ticket_number: number }, chat);
+  }
 }
 
 // Últimos envios recebidos (diagnóstico na tela de Configurações).
