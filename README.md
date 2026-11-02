@@ -93,6 +93,11 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   O botão **↗** abre em outra aba, para registrar vários atendimentos ao mesmo tempo. Sessões de teste podem ser descartadas.
 - Quando a sessão termina, a duração e as anotações do técnico no Rescue entram no rascunho de quem encerrou ou, se o
   ticket já foi aberto, no histórico do ticket.
+- **Conversa da sessão (chat):** quando a sessão termina, entra inteira no ticket como registro comum
+  ("Registro da conversa do LogMeIn Rescue"), visível também no link do cliente, para prova em caso de contestação.
+  Não vai para o Trello. Depende de **"Omitir texto da conversa da publicação em uma URL"** ficar desmarcado no Rescue.
+- **Transferido por:** o Rescue não manda esse campo; a Central lê do registro da conversa a linha "Sessão de entrada a
+  partir de: Fulano. Comentário: …" e preenche "Fulano: comentário", como na coluna do Console Técnico.
 - Sessão transferida ou devolvida à fila: **cada técnico que pegou a sessão tem o próprio rascunho** (o do novo técnico
   traz "Transferido por"); nada sai da lista de ninguém sozinho. Os dois podem abrir ticket com o mesmo ID de sessão
   (ex.: técnico registra a diferença de caixa e o fiscal, a nota de devolução) ou descartar.
