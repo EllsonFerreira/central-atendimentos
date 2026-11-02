@@ -91,8 +91,11 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   no Trello e fora dos relatórios. **Abrir ticket** traz canal de acesso remoto, ID da sessão, cliente reconhecido (CNPJ ou
   nome informado no Rescue), responsável e o início da descrição; o técnico completa categoria, status e o problema.
   O botão **↗** abre em outra aba, para registrar vários atendimentos ao mesmo tempo. Sessões de teste podem ser descartadas.
-- Quando a sessão termina, a duração e as anotações do técnico no Rescue entram no rascunho ou, se o ticket já foi aberto,
-  no histórico do ticket.
+- Quando a sessão termina, a duração e as anotações do técnico no Rescue entram no rascunho de quem encerrou ou, se o
+  ticket já foi aberto, no histórico do ticket.
+- Sessão transferida ou devolvida à fila: **cada técnico que pegou a sessão tem o próprio rascunho** (o do novo técnico
+  traz "Transferido por"); nada sai da lista de ninguém sozinho. Os dois podem abrir ticket com o mesmo ID de sessão
+  (ex.: técnico registra a diferença de caixa e o fiscal, a nota de devolução) ou descartar.
 - Sessão de técnico sem ID cadastrado na Equipe é **ignorada** (só fica registrada nos últimos envios recebidos): quem não
   registra tickets aqui não gera rascunhos.
 - Configurações mostra os **últimos envios recebidos**, com os campos que o Rescue mandou (para conferência).
