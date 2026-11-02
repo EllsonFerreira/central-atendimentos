@@ -804,6 +804,11 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
           <div class="card pad box-ok small" style="margin-bottom:14px">🖥 <b>Sessão LogMeIn ${esc(draft.session_id)}</b> · iniciada ${esc(fmt(draft.started_at))}
             ${draft.ended_at ? ` · encerrada${draft.work_time ? ` (${esc(draft.work_time)})` : ''}` : ' · em andamento'}
             ${draft.customer_fields.length ? `<br>Cliente informou: <b>${esc(draft.customer_fields.join(' · '))}</b>` : ''}
+            <br>💬 ${
+              draft.chat_lines
+                ? `<b>Conversa do chat recebida (${draft.chat_lines} linhas):</b> será registrada no ticket ao clicar em Abrir ticket.`
+                : 'A conversa do chat será registrada no ticket quando a sessão for encerrada no LogMeIn.'
+            }
             <br><span class="muted">Já preenchido: canal, ID da sessão${draft.client_id ? ', cliente (confira)' : ''} e responsável. Complete categoria, status e o problema.</span></div>`
             : ''
         }
