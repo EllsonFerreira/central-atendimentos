@@ -290,7 +290,7 @@ async function refreshCounts() {
     lmi.textContent = S.stats.logmein || 0;
     lmi.classList.toggle('hot', S.stats.logmein > 0);
   }
-  if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && location.hash !== '#/logmein')
+  if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && !/^#\/logmein(\?|$)/.test(location.hash))
     toast(`Nova sessão do LogMeIn para registrar (${S.stats.logmein} em Sessões LogMeIn).`);
   S.lastLogmein = S.stats.logmein;
 }
@@ -485,7 +485,7 @@ async function route() {
     let m;
     if (!path || path === '/') await pageDashboard(main);
     else if (path === '/novo') await pageNewTicket(main, params);
-    else if (path === '/logmein') await pageLogmein(main);
+    else if (path === '/logmein') await pageLogmein(main, params);
     else if ((m = path.match(/^\/tickets\/(\d+)$/))) await pageTicket(main, m[1]);
     else if (path === '/tickets') await pageTickets(main, params);
     else if (path === '/clientes') await pageClients(main);
@@ -938,17 +938,25 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
 // ---------- sessões do LogMeIn Rescue (rascunhos de ticket) ----------
 // Cada sessão aberta no Rescue chega aqui; o técnico abre o ticket de cada uma (pode abrir várias em abas).
 let logmeinTimer = null;
-async function pageLogmein(main) {
+async function pageLogmein(main, params = new URLSearchParams()) {
   setNav('logmein');
-  const admin = isAdmin();
-  const list = await api('GET', '/api/logmein');
+  // Cada um vê as próprias sessões; o administrador pode ver as de todos para cobrar o registro dos atendimentos.
+  const all = isAdmin() && params.get('todos') === '1';
+  const admin = all;
+  const list = await api('GET', '/api/logmein' + (all ? '?todos=1' : ''));
   const techOpts = (sel) => `<option value="">Técnico…</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}`;
+  const perTech = Object.entries(list.reduce((acc, d) => ((acc[d.user_name || 'Sem técnico'] = (acc[d.user_name || 'Sem técnico'] || 0) + 1), acc), {})).sort((a, b) => b[1] - a[1]);
   main.innerHTML = `
-    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} para registrar)</span></h1>
-      <div class="actions"><button class="btn ghost" id="lmiRefresh">Atualizar</button></div></div>
-    <p class="muted small" style="margin-top:-6px">Cada sessão iniciada no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos.
+    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} para registrar${all ? ' · todos os técnicos' : ''})</span></h1>
+      <div class="actions">${isAdmin() ? `<a class="btn ghost" href="${all ? '#/logmein' : '#/logmein?todos=1'}">${all ? 'Ver só as minhas' : 'Ver de todos os técnicos'}</a>` : ''}<button class="btn ghost" id="lmiRefresh">Atualizar</button></div></div>
+    <p class="muted small" style="margin-top:-6px">${
+      all
+        ? 'Sessões do LogMeIn ainda não registradas nem descartadas, de todos os técnicos.'
+        : 'Cada sessão que você iniciar no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos.'
+    }
       Use <b>Abrir ticket</b> para completar, ou <b>↗</b> para abrir em outra aba e registrar vários atendimentos ao mesmo tempo.
       Sessões de teste ou sem atendimento podem ser descartadas.</p>
+    ${all && perTech.length ? `<div class="card pad small" style="margin-bottom:12px"><b>Pendentes por técnico:</b> ${perTech.map(([n, c]) => `${esc(n)} <b>${c}</b>`).join(' · ')}</div>` : ''}
     ${
       list.length
         ? `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Início</th><th>Sessão</th><th>Cliente</th>${admin ? '<th>Técnico</th>' : ''}<th>Situação</th><th></th></tr></thead><tbody>
@@ -968,9 +976,9 @@ async function pageLogmein(main) {
         )
         .join('')}
     </tbody></table></div></div>`
-        : `<div class="card"><div class="empty">Nenhuma sessão do LogMeIn aguardando registro.${admin ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
+        : `<div class="card"><div class="empty">Nenhuma sessão do LogMeIn aguardando registro.${isAdmin() ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
     }`;
-  const reload = () => (refreshCounts(), pageLogmein(main).catch(fail));
+  const reload = () => (refreshCounts(), pageLogmein(main, params).catch(fail));
   $('#lmiRefresh').onclick = reload;
   $$('[data-discard]').forEach(
     (b) =>
@@ -996,7 +1004,7 @@ async function pageLogmein(main) {
   // Novas sessões chegam sozinhas: atualiza a lista a cada 30 s enquanto a tela estiver aberta.
   clearInterval(logmeinTimer);
   logmeinTimer = setInterval(() => {
-    if (location.hash !== '#/logmein') return clearInterval(logmeinTimer);
+    if (!/^#\/logmein(\?|$)/.test(location.hash)) return clearInterval(logmeinTimer);
     if (!document.hidden && !$('#dlg').open) reload();
   }, 30000);
 }
