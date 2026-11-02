@@ -80,7 +80,34 @@ function parse(body) {
 
 const pick = (f, ...keys) => keys.map((k) => f[k]).find((v) => v) || '';
 // Formulário do cliente no canal "Canal Suporte ACS" (confirmado na sessão de teste de 02/11/2026).
-const FIELD_LABELS = { cfield0: 'Nome', cfield1: 'Empresa', cfield2: 'Telefone', cfield3: 'Problema', cfield4: 'CNPJ' };
+// Os nomes são os mesmos do Console Técnico ("Copiar na área de transferência → Tudo").
+const FIELD_LABELS = { cfield0: 'Seu nome', cfield1: 'Empresa', cfield2: 'Telefone para contato', cfield3: 'Descreva o problema', cfield4: 'Seu CNPJ' };
+const hms = (sec) => {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+};
+// Bloco de dados da sessão no mesmo formato que a equipe cola manualmente na descrição do ticket.
+// Tempo Total/Hora: tempo de espera do cliente até o técnico iniciar a sessão (+ tempo de trabalho, se já encerrou).
+function rescueLines(s) {
+  let f = {};
+  try {
+    f = JSON.parse(s.raw || '{}');
+  } catch {}
+  const wait = /^\d+$/.test(f.waitingtime || '') ? Number(f.waitingtime) : 0;
+  const work = /^\d+$/.test(f.worktime || '') ? Number(f.worktime) : 0;
+  return [
+    ['Seu nome', f.cfield0],
+    ['Seu CNPJ', f.cfield4],
+    ['ID da Sessão', s.session_id],
+    ['Status', s.ended_at ? 'Encerrado' : 'Ativo'],
+    ['Tempo Total', hms(wait + work)],
+    ['Hora', hms(wait)],
+    ['Empresa', f.cfield1],
+    ['Telefone para contato', f.cfield2],
+    ['Descreva o problema', f.cfield3],
+    ['Transferido por', f.transferredby || f.transferedby || ''],
+  ].map(([k, v]) => [k, v || '']);
+}
 // Campos que o cliente preencheu, já com o nome do campo ("Empresa: Posto X").
 const customerFields = (f) =>
   Object.keys(f)
@@ -187,10 +214,16 @@ async function receive(body) {
   // Segundo envio (fim da sessão): completa o rascunho; se já virou ticket, registra no ticket.
   const notes = pick(f, 'notes', 'note') || existing.notes;
   const work = duration(f) || existing.work_time;
+  // Junta com o envio do início: campos vazios no fim não apagam os do início.
+  let merged = {};
+  try {
+    merged = JSON.parse(existing.raw || '{}');
+  } catch {}
+  for (const [k, v] of Object.entries(f)) if (v) merged[k] = v;
   await db.all('UPDATE logmein_sessions SET notes = ?, work_time = ?, raw = ?, ended_at = ?, updated_at = ? WHERE id = ?', [
     notes || null,
     work || null,
-    raw,
+    JSON.stringify(merged),
     existing.ended_at || ts,
     ts,
     existing.id,
@@ -218,13 +251,7 @@ const view = (s) => ({
   user_name: s.user_name || null,
   customer_name: s.customer_name,
   customer_fields: JSON.parse(s.customer_fields || '[]'),
-  problem: (() => {
-    try {
-      return JSON.parse(s.raw || '{}').cfield3 || '';
-    } catch {
-      return '';
-    }
-  })(),
+  rescue_lines: rescueLines(s),
   client_id: s.client_id,
   client_name: s.client_name || null,
   notes: s.notes,
