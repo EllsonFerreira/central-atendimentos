@@ -44,6 +44,29 @@ if (usePg) {
 const ID = usePg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
 const BLOB = usePg ? 'BYTEA' : 'BLOB';
 
+// Sessões do LogMeIn Rescue: um registro (rascunho) por técnico em cada sessão — o mesmo ID de sessão se repete
+// quando ela passa de um técnico para outro.
+const LOGMEIN_TABLE = `CREATE TABLE IF NOT EXISTS logmein_sessions (
+  id ${ID},
+  session_id TEXT NOT NULL,
+  tech_id TEXT,
+  tech_name TEXT,
+  user_id INTEGER REFERENCES users(id),
+  customer_name TEXT,
+  customer_fields TEXT,
+  client_id INTEGER REFERENCES clients(id),
+  notes TEXT,
+  work_time TEXT,
+  raw TEXT,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  ticket_number TEXT,
+  transferred_by TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id ${ID},
@@ -145,25 +168,7 @@ CREATE TABLE IF NOT EXISTS ticket_reservations (
   user_id INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS logmein_sessions (
-  id ${ID},
-  session_id TEXT NOT NULL UNIQUE,
-  tech_id TEXT,
-  tech_name TEXT,
-  user_id INTEGER REFERENCES users(id),
-  customer_name TEXT,
-  customer_fields TEXT,
-  client_id INTEGER REFERENCES clients(id),
-  notes TEXT,
-  work_time TEXT,
-  raw TEXT,
-  status TEXT NOT NULL DEFAULT 'pendente',
-  ticket_number TEXT,
-  started_at TEXT NOT NULL,
-  ended_at TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+${LOGMEIN_TABLE}
 CREATE INDEX IF NOT EXISTS idx_logmein_user ON logmein_sessions(user_id, status);
 CREATE TABLE IF NOT EXISTS catalog (
   id ${ID},
@@ -206,6 +211,23 @@ async function init() {
   await addColumn('users', 'teams', 'TEXT'); // equipes que recebem tickets por e-mail: "qualidade,desenvolvimento"
   await addColumn('users', 'logmein_tech_id', 'TEXT'); // ID do técnico no LogMeIn Rescue (liga as sessões ao técnico)
   await addColumn('logmein_sessions', 'transferred_by', 'TEXT'); // técnico anterior quando a sessão muda de técnico
+  // A primeira versão exigia ID de sessão único; agora cada técnico da sessão tem o próprio registro.
+  if (usePg)
+    await driver.exec(`DO $$ DECLARE r record; BEGIN
+      FOR r IN SELECT conname FROM pg_constraint WHERE conrelid = 'logmein_sessions'::regclass AND contype = 'u' LOOP
+        EXECUTE 'ALTER TABLE logmein_sessions DROP CONSTRAINT ' || quote_ident(r.conname);
+      END LOOP; END $$`);
+  else if ((await all('PRAGMA index_list(logmein_sessions)')).some((i) => i.origin === 'u')) {
+    const cols = (await all('PRAGMA table_info(logmein_sessions)')).map((c) => c.name).join(', ');
+    await driver.exec(`BEGIN;
+      ALTER TABLE logmein_sessions RENAME TO logmein_sessions_old;
+      ${LOGMEIN_TABLE}
+      INSERT INTO logmein_sessions (${cols}) SELECT ${cols} FROM logmein_sessions_old;
+      DROP TABLE logmein_sessions_old;
+      CREATE INDEX IF NOT EXISTS idx_logmein_user ON logmein_sessions(user_id, status);
+      COMMIT;`);
+  }
+  await driver.exec('CREATE INDEX IF NOT EXISTS idx_logmein_session ON logmein_sessions(session_id)');
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
     for (const [i, name] of DEFAULT_SECTORS.entries()) await all('INSERT INTO sectors (name, sort, created_at) VALUES (?, ?, ?)', [name, i, ts]);

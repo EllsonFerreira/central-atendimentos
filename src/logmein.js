@@ -188,27 +188,38 @@ async function receive(body) {
   // O Rescue preenche ClosingTime só no envio do fim (no início e numa transferência vem vazio).
   // Sem esse campo (outro formato), usa os sinais de fim: anotações ou tempo de trabalho.
   const ended = 'closingtime' in f ? !!f.closingtime : !!pick(f, 'endtime', 'notes', 'note') || !zero(f.worktime);
-  const existing = await db.one('SELECT * FROM logmein_sessions WHERE session_id = ?', [sessionId]);
-  const values = customerFields(f);
-  const raw = JSON.stringify(f);
+  // Um rascunho por técnico em cada sessão. Quando a sessão passa para outro técnico (transferência ou devolvida à
+  // fila e outro pegou), ele ganha o próprio rascunho e o anterior continua com o seu: cada um registra o que fez
+  // (ex.: técnico registra a diferença de caixa, fiscal registra a nota de devolução) ou descarta manualmente.
+  const techId = pick(f, 'techid') || null;
+  const rows = await db.all('SELECT * FROM logmein_sessions WHERE session_id = ? ORDER BY id', [sessionId]);
+  const existing = rows.find((r) => (r.tech_id || null) === techId);
   if (!existing) {
+    const prev = rows[rows.length - 1];
+    // Dados do cliente que vieram no envio anterior e faltarem neste.
+    let base = {};
+    try {
+      base = prev ? JSON.parse(prev.raw || '{}') : {};
+    } catch {}
+    for (const [k, v] of Object.entries(base)) if (/^cfield\d+$/.test(k) && v && !f[k]) f[k] = v;
     const userId = await techUser(f);
     // Técnico sem ID cadastrado na Equipe (não registra tickets aqui): a sessão é só registrada, sem rascunho.
     await db.all(
-      `INSERT INTO logmein_sessions (session_id, tech_id, tech_name, user_id, customer_name, customer_fields, client_id, notes, work_time, raw, status, started_at, ended_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO logmein_sessions (session_id, tech_id, tech_name, user_id, customer_name, customer_fields, client_id, notes, work_time, raw, status, transferred_by, started_at, ended_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         sessionId,
-        pick(f, 'techid') || null,
+        techId,
         pick(f, 'techname', 'techdescr', 'techssoid') || null,
         userId,
         pick(f, 'cfield1', 'cfield0', 'customername', 'name') || null,
-        JSON.stringify(values),
+        JSON.stringify(customerFields(f)),
         await suggestClient(matchValues(f)),
         pick(f, 'notes', 'note') || null,
         duration(f) || null,
-        raw,
+        JSON.stringify(f),
         userId ? 'pendente' : 'ignorado',
+        transferField(f) || (prev ? prev.tech_name || `ID ${prev.tech_id || '?'}` : null),
         ts,
         ended ? ts : null,
         ts,
@@ -217,9 +228,6 @@ async function receive(body) {
     );
     return { ok: true, created: true };
   }
-  // Mesmo ID de sessão com outro técnico, sem sinais de fim: transferência ou devolução para a fila e outro técnico pegou.
-  const newTech = pick(f, 'techid');
-  if (!ended && newTech && newTech !== existing.tech_id) return transfer(existing, f, raw);
   // Envio repetido do início (mesmo técnico, sem fim): só atualiza os dados.
   if (!ended) {
     let merged = {};
@@ -248,48 +256,9 @@ async function receive(body) {
     existing.id,
   ]);
   if (existing.status === 'convertido' && existing.ticket_number && !existing.ended_at) await logEndOnTicket({ ...existing, notes, work_time: work });
+  // A sessão terminou: os rascunhos dos técnicos anteriores também passam a "encerrada" (continuam na lista de cada um).
+  await db.all('UPDATE logmein_sessions SET ended_at = ?, updated_at = ? WHERE session_id = ? AND id <> ? AND ended_at IS NULL', [ts, ts, sessionId, existing.id]);
   return { ok: true, created: false };
-}
-
-// O rascunho ainda pendente passa para o novo técnico (se ele tiver ID na Equipe); se já virou ticket, fica no histórico.
-async function transfer(existing, f, raw) {
-  const from = existing.tech_name || `ID ${existing.tech_id || '?'}`;
-  const toName = pick(f, 'techname', 'techdescr', 'techssoid') || `ID ${pick(f, 'techid')}`;
-  const newUser = await techUser(f);
-  let merged = {};
-  try {
-    merged = JSON.parse(existing.raw || '{}');
-  } catch {}
-  for (const [k, v] of Object.entries(JSON.parse(raw))) if (v) merged[k] = v;
-  let userId = existing.user_id;
-  let status = existing.status;
-  if (existing.status === 'pendente' || existing.status === 'ignorado') {
-    if (newUser) {
-      userId = newUser;
-      status = 'pendente';
-    }
-  }
-  await db.all('UPDATE logmein_sessions SET tech_id = ?, tech_name = ?, user_id = ?, status = ?, transferred_by = ?, raw = ?, updated_at = ? WHERE id = ?', [
-    pick(f, 'techid'),
-    toName,
-    userId,
-    status,
-    transferField(f) || from,
-    JSON.stringify(merged),
-    now(),
-    existing.id,
-  ]);
-  if (existing.status === 'convertido' && existing.ticket_number) {
-    const t = await db.one('SELECT id FROM tickets WHERE number = ?', [existing.ticket_number]);
-    if (t)
-      await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'sistema', 1, ?, ?)", [
-        t.id,
-        newUser || existing.user_id,
-        `Sessão LogMeIn ${existing.session_id} transferida de ${from} para ${toName}.`,
-        now(),
-      ]);
-  }
-  return { ok: true, created: false, transferred: true };
 }
 
 async function logEndOnTicket(s) {
