@@ -139,6 +139,8 @@ h3::before { content: ''; width: 7px; height: 7px; border-radius: 50%; backgroun
 .side nav .sub { padding: 5px 10px 5px 38px; font-size: 13px; min-height: 30px; }
 .side nav .sub .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .side nav .count { margin-left: auto; font-size: 11px; background: rgba(255, 255, 255, .12); padding: 1px 7px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.side nav .count.hot { background: var(--brand); color: #fff; font-weight: 700; }
+.side nav a.on .count.hot { background: #fff; color: var(--brand); }
 .side nav .sep { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #8e8e94; padding: 14px 10px 4px; white-space: nowrap; }
 .side .slogan { padding: 10px 14px 0; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; border-top: 1px solid var(--nav-2); margin-top: auto; }
 .side .slogan em { color: var(--brand); font-style: normal; }

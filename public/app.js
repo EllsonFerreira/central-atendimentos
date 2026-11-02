@@ -265,6 +265,8 @@ async function boot() {
   if (S.viewSector && !S.catalog.sectors.some((s) => String(s.id) === S.viewSector)) S.viewSector = '';
   renderShell();
   route();
+  // Contadores do menu (inclusive novas sessões do LogMeIn) se atualizam sozinhos a cada minuto.
+  if (!S.countTimer) S.countTimer = setInterval(() => S.me && !document.hidden && refreshCounts(), 60000);
 }
 
 async function refreshRefs() {
@@ -283,6 +285,14 @@ async function refreshCounts() {
   }
   const mine = $('[data-count="mine"]');
   if (mine) mine.textContent = S.stats.mine;
+  const lmi = $('[data-count="logmein"]');
+  if (lmi) {
+    lmi.textContent = S.stats.logmein || 0;
+    lmi.classList.toggle('hot', S.stats.logmein > 0);
+  }
+  if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && location.hash !== '#/logmein')
+    toast(`Nova sessão do LogMeIn para registrar (${S.stats.logmein} em Sessões LogMeIn).`);
+  S.lastLogmein = S.stats.logmein;
 }
 
 // ---------- layout ----------
@@ -295,6 +305,7 @@ const ICONS = {
   list: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/>',
   chart: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V6M16 16v-8"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+  remote: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/><path d="M10 8.5 13 10l-3 1.5z"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 15c2 .6 3.2 2.2 3.8 5"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
@@ -394,6 +405,7 @@ function renderShell() {
         <nav>
           ${navLink('#/', 'painel', 'home', 'Painel')}
           ${navLink('#/novo', 'novo', 'plus', 'Novo ticket')}
+          ${navLink('#/logmein', 'logmein', 'remote', 'Sessões LogMeIn', '<span class="count" data-count="logmein">0</span>')}
           ${navLink('#/tickets?assignee=me&open=1', 'meus', 'mine', 'Meus tickets', '<span class="count" data-count="mine">0</span>')}
           ${navLink('#/tickets', 'tickets', 'list', 'Todos os tickets')}
           ${S.meta.statuses
@@ -472,7 +484,8 @@ async function route() {
   try {
     let m;
     if (!path || path === '/') await pageDashboard(main);
-    else if (path === '/novo') await pageNewTicket(main);
+    else if (path === '/novo') await pageNewTicket(main, params);
+    else if (path === '/logmein') await pageLogmein(main);
     else if ((m = path.match(/^\/tickets\/(\d+)$/))) await pageTicket(main, m[1]);
     else if (path === '/tickets') await pageTickets(main, params);
     else if (path === '/clientes') await pageClients(main);
@@ -760,11 +773,29 @@ function releaseReservation(viaBeacon) {
 }
 window.addEventListener('pagehide', () => releaseReservation(true));
 
-async function pageNewTicket(main) {
+// Texto inicial da descrição quando o ticket vem de uma sessão do LogMeIn (o técnico completa).
+const logmeinDescription = (d) =>
+  [
+    `Atendimento remoto via **LogMeIn Rescue** — sessão \`${d.session_id}\`.`,
+    d.customer_fields.length ? `**Informado pelo cliente no LogMeIn:** ${d.customer_fields.join(' · ')}` : '',
+    d.notes ? `**Anotações do técnico no LogMeIn:** ${d.notes}` : '',
+    '**Problema relatado:** ',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+async function pageNewTicket(main, params = new URLSearchParams()) {
   setNav('novo');
   const admin = S.me.role === 'admin';
   const sectorId = viewSector() || String(S.me.sector_id || (S.catalog.sectors[0] || {}).id);
   const trelloTag = (u) => (u.trello_username ? `<span class="muted small">@${esc(u.trello_username)}</span>` : '');
+  // Aberto a partir de uma sessão do LogMeIn: já vem com canal, ID da sessão, cliente sugerido e responsável.
+  const draft = params.get('logmein') ? await api('GET', `/api/logmein/${encodeURIComponent(params.get('logmein'))}`) : null;
+  if (draft && draft.status !== 'pendente') {
+    main.innerHTML = `<div class="empty">Esta sessão do LogMeIn já ${draft.ticket_number ? `virou o ticket <a href="#/tickets/${esc(draft.ticket_number)}">${esc(draft.ticket_number)}</a>` : 'foi descartada'}.
+      <br><a href="#/logmein">Voltar para Sessões LogMeIn</a></div>`;
+    return;
+  }
   const { number: reserved } = await api('POST', '/api/tickets/reserve');
   S.reservation = reserved;
   main.innerHTML = `
@@ -773,6 +804,15 @@ async function pageNewTicket(main) {
       <div class="card pad">
         <div class="ticket-num"><span>Ticket nº</span> <b class="mono">${esc(reserved)}</b></div>
         <input type="hidden" name="reserved_number" value="${esc(reserved)}">
+        ${
+          draft
+            ? `<input type="hidden" name="logmein_draft" value="${draft.id}">
+          <div class="card pad box-ok small" style="margin-bottom:14px">🖥 <b>Sessão LogMeIn ${esc(draft.session_id)}</b> · iniciada ${esc(fmt(draft.started_at))}
+            ${draft.ended_at ? ` · encerrada${draft.work_time ? ` (${esc(draft.work_time)})` : ''}` : ' · em andamento'}
+            ${draft.customer_fields.length ? `<br>Cliente informou: <b>${esc(draft.customer_fields.join(' · '))}</b>` : ''}
+            <br><span class="muted">Já preenchido: canal, ID da sessão${draft.client_id ? ', cliente (confira)' : ''} e responsável. Complete categoria, status e o problema.</span></div>`
+            : ''
+        }
         <div class="field"><label>Cliente *</label>
           <div style="display:flex;gap:8px">
             <div class="ac"><input type="search" placeholder="Digite parte do nome fantasia, razão social ou CNPJ…" autocomplete="off" autofocus>
@@ -828,6 +868,7 @@ async function pageNewTicket(main) {
   // Descrição com formatação (negrito, títulos, listas…), guardada em Markdown — o Trello mostra igual.
   let picker;
   const desc = RichText.editor($('#descEditor'), {
+    markdown: draft ? logmeinDescription(draft) : '',
     label: 'Descrição completa do problema',
     placeholder: 'Descreva o problema, passos para reproduzir, mensagens de erro, o que já foi testado… Cole prints com Ctrl+V.',
     onFiles: (fl) => picker.add(fl),
@@ -855,6 +896,22 @@ async function pageNewTicket(main) {
       : '';
   };
   const ac = clientAutocomplete(form, showClient);
+  if (draft) {
+    // Canal de acesso remoto (o que exige o ID da sessão), ID da sessão, cliente sugerido e técnico da sessão.
+    const remote = [...form.channel.options].find((o) => o.value && sessionRule(o.value) === 'required');
+    if (remote) form.channel.value = remote.value;
+    syncSession();
+    form.session_id.value = draft.session_id;
+    const c = draft.client_id && S.clients.find((x) => x.id === draft.client_id);
+    if (c) ac.pick(c);
+    else if (draft.customer_fields[0]) {
+      // Sem cliente reconhecido: já pesquisa pelo que o cliente digitou no LogMeIn.
+      const inp = $('.ac input', form);
+      inp.value = draft.customer_fields[0];
+      inp.dispatchEvent(new Event('input'));
+    }
+    if (admin && draft.user_id && form.assignee_id) form.assignee_id.value = String(draft.user_id);
+  }
   $('#newClient').onclick = () =>
     clientDialog(null, async (id) => {
       await refreshRefs();
@@ -882,6 +939,72 @@ async function pageNewTicket(main) {
       fail(err);
     }
   };
+}
+
+// ---------- sessões do LogMeIn Rescue (rascunhos de ticket) ----------
+// Cada sessão aberta no Rescue chega aqui; o técnico abre o ticket de cada uma (pode abrir várias em abas).
+let logmeinTimer = null;
+async function pageLogmein(main) {
+  setNav('logmein');
+  const admin = isAdmin();
+  const list = await api('GET', '/api/logmein');
+  const techOpts = (sel) => `<option value="">Técnico…</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}`;
+  main.innerHTML = `
+    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} para registrar)</span></h1>
+      <div class="actions"><button class="btn ghost" id="lmiRefresh">Atualizar</button></div></div>
+    <p class="muted small" style="margin-top:-6px">Cada sessão iniciada no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos.
+      Use <b>Abrir ticket</b> para completar, ou <b>↗</b> para abrir em outra aba e registrar vários atendimentos ao mesmo tempo.
+      Sessões de teste ou sem atendimento podem ser descartadas.</p>
+    ${
+      list.length
+        ? `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Início</th><th>Sessão</th><th>Cliente</th>${admin ? '<th>Técnico</th>' : ''}<th>Situação</th><th></th></tr></thead><tbody>
+      ${list
+        .map(
+          (d) => `<tr>
+          <td style="white-space:nowrap">${esc(fmt(d.started_at))}</td>
+          <td class="mono">${esc(d.session_id)}</td>
+          <td>${d.client_name ? `<b>${esc(d.client_name)}</b>` : '<span class="muted">não identificado</span>'}
+            ${d.customer_fields.length ? `<div class="muted small">no LogMeIn: ${esc(d.customer_fields.join(' · '))}</div>` : ''}</td>
+          ${admin ? `<td>${d.user_id ? esc(d.user_name) : `<select class="lmi-assign" data-id="${d.id}" style="width:auto;font-size:12px">${techOpts(null)}</select><div class="danger-text small">ID ${esc(d.tech_id || '?')} sem cadastro</div>`}</td>` : ''}
+          <td style="white-space:nowrap">${d.ended_at ? `Encerrada${d.work_time ? ` · ${esc(d.work_time)}` : ''}` : '<span class="badge" style="--c:#16a34a">em andamento</span>'}</td>
+          <td style="white-space:nowrap;text-align:right">
+            <a class="btn sm" href="#/novo?logmein=${d.id}">Abrir ticket</a>
+            <a class="btn ghost sm" href="#/novo?logmein=${d.id}" target="_blank" rel="noopener" title="Abrir em outra aba">↗</a>
+            <button class="btn ghost sm" data-discard="${d.id}" title="Descartar esta sessão">Descartar</button></td></tr>`
+        )
+        .join('')}
+    </tbody></table></div></div>`
+        : `<div class="card"><div class="empty">Nenhuma sessão do LogMeIn aguardando registro.${admin ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
+    }`;
+  const reload = () => (refreshCounts(), pageLogmein(main).catch(fail));
+  $('#lmiRefresh').onclick = reload;
+  $$('[data-discard]').forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (!confirm('Descartar esta sessão? Ela some da lista e não vira ticket.')) return;
+        try {
+          await api('DELETE', `/api/logmein/${b.dataset.discard}`);
+          toast('Sessão descartada.');
+          reload();
+        } catch (err) {
+          fail(err);
+        }
+      })
+  );
+  $$('.lmi-assign').forEach(
+    (s) =>
+      (s.onchange = () =>
+        s.value &&
+        api('PUT', `/api/logmein/${s.dataset.id}/assign`, { user_id: s.value })
+          .then(() => (toast('Sessão atribuída.'), reload()))
+          .catch(fail))
+  );
+  // Novas sessões chegam sozinhas: atualiza a lista a cada 30 s enquanto a tela estiver aberta.
+  clearInterval(logmeinTimer);
+  logmeinTimer = setInterval(() => {
+    if (location.hash !== '#/logmein') return clearInterval(logmeinTimer);
+    if (!document.hidden && !$('#dlg').open) reload();
+  }, 30000);
 }
 
 // ---------- compartilhar com o cliente / revenda ----------
@@ -1401,7 +1524,12 @@ function userDialog(u, after) {
      <div class="field"><label>Equipe de análise <span class="muted">(recebe por e-mail os tickets encaminhados)</span></label>
        <div style="display:flex;gap:18px;flex-wrap:wrap">${TEAM_OPTS.map(([k, l]) => `<label class="check"><input type="checkbox" name="teams" value="${k}" ${String(u.teams || '').split(',').includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
        <div class="muted small" style="margin-top:4px">Quando um ticket for aberto ou movido para "Encaminhado p/ Qualidade" ou "p/ Desenvolvimento", quem estiver marcado entra no acompanhamento e recebe um e-mail.</div></div>
-     <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
+     <div class="row">
+       <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
+       <div class="field"><label>ID do técnico no LogMeIn Rescue <span class="muted">(opcional)</span></label><input name="logmein_tech_id" value="${esc(u.logmein_tech_id || '')}" maxlength="50" autocomplete="off" placeholder="ex.: 12345678"></div>
+     </div>
+     <p class="muted small" style="margin-top:-4px">Com o ID do LogMeIn, cada sessão que o técnico abrir no Rescue chega aqui como um ticket pré-pronto em <b>Sessões LogMeIn</b>.
+       O ID fica no Admin Center do Rescue, na guia <b>Organização</b>, ao selecionar o técnico.</p>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
      <p class="muted small">Usuário do Trello é opcional: o técnico usa a plataforma normalmente sem ele, e os cards já recebem a etiqueta "Técnico: nome".
@@ -1424,12 +1552,13 @@ async function pageUsers(main) {
   S.users = await api('GET', '/api/users');
   main.innerHTML = `
     <div class="head"><h1>Equipe</h1><button class="btn" id="addUser">+ Novo membro</button></div>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Usuário</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Equipe de análise</th><th>Trello</th><th>Situação</th><th></th></tr></thead><tbody>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Usuário</th><th>E-mail</th><th>Setor</th><th>Perfil</th><th>Equipe de análise</th><th>Trello</th><th>LogMeIn</th><th>Situação</th><th></th></tr></thead><tbody>
     ${S.users
       .map(
         (u) => `<tr><td><b>${esc(u.name)}</b></td><td class="mono">${esc(u.username || '—')}</td><td>${esc(u.email)}</td><td>${esc(sectorName(u.sector_id))}</td><td>${u.role === 'admin' ? 'Administrador' : 'Agente'}</td>
         <td>${teamLabels(u.teams).map((l) => `<span class="tag" style="margin:0 4px 0 0">${l}</span>`).join('') || '<span class="muted">—</span>'}</td>
         <td>${u.trello_username ? '@' + esc(u.trello_username) : '<span class="muted">—</span>'}</td>
+        <td class="mono">${u.logmein_tech_id ? esc(u.logmein_tech_id) : '<span class="muted">—</span>'}</td>
         <td>${u.active ? 'Ativo' : '<span class="muted">Inativo</span>'}</td>
         <td><button class="btn ghost sm" data-edit="${u.id}">Editar</button></td></tr>`
       )
@@ -2260,7 +2389,52 @@ Content-Type: application/json
             Para não atualizar os existentes, envie <code>{"clientes":[...],"atualizar":false}</code>.</p>
         </details>
       </div>
+
+      <div class="card pad" id="logmeinCfg">
+        <h2>6. LogMeIn Rescue (sessões viram tickets pré-prontos)</h2>
+        <p class="muted">Cada sessão iniciada no Rescue chega em <a href="#/logmein">Sessões LogMeIn</a> do técnico, com canal, ID da sessão e cliente já preenchidos.
+          O técnico é identificado pelo <b>ID do técnico no LogMeIn</b> do cadastro da <a href="#/usuarios">Equipe</a>.</p>
+        <ol>
+          <li>No <b>Admin Center</b> do Rescue, selecione o grupo de técnicos e abra a guia <b>Configurações</b> → <b>Exportação de dados da sessão</b>.</li>
+          <li>Marque o envio dos dados da sessão para uma URL <b>no início</b> e <b>no fim</b> da sessão, cole o endereço abaixo nas duas e salve.</li>
+          <li>Abra uma sessão de teste: ela deve aparecer em "Últimos envios recebidos" logo abaixo.</li>
+        </ol>
+        <div class="field"><label>Endereço para o LogMeIn (contém um código secreto — não divulgue)</label>
+          <div style="display:flex;gap:6px"><input id="lmiUrl" readonly class="mono" style="font-size:12px" value="Carregando…"><button type="button" class="btn" id="lmiCopy">Copiar</button></div></div>
+        <div class="actions" style="justify-content:flex-start"><button type="button" class="btn ghost" id="lmiRotate">Gerar novo código (invalida o endereço atual)</button></div>
+        <details style="margin-top:12px"><summary><b>Últimos envios recebidos</b> <span id="lmiCount" class="muted small"></span></summary><div id="lmiRecent" class="small" style="margin-top:8px"></div></details>
+      </div>
     </div>`;
+
+  // LogMeIn Rescue
+  const loadLogmein = () =>
+    api('GET', '/api/logmein/config')
+      .then((c) => {
+        $('#lmiUrl').value = c.url;
+        $('#lmiCount').textContent = `(${c.recent.length})`;
+        $('#lmiRecent').innerHTML = c.recent.length
+          ? c.recent
+              .map(
+                (r) => `<div class="cat-item"><b class="mono">${esc(r.session_id)}</b> · ${esc(fmt(r.started_at))} · técnico ${esc(r.user_name || `ID ${r.tech_id || '?'} sem cadastro`)}
+                  · ${esc({ pendente: 'aguardando registro', convertido: `ticket ${r.ticket_number}`, descartado: 'descartada' }[r.status] || r.status)}${r.ended_at ? ' · encerrada' : ''}
+                  <pre class="code" style="margin:6px 0 0;max-height:160px">${esc(Object.entries(r.raw).filter(([, v]) => v).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`).join('\n'))}</pre></div>`
+              )
+              .join('')
+          : '<span class="muted">Nenhum envio recebido ainda.</span>';
+      })
+      .catch(() => {});
+  loadLogmein();
+  $('#lmiCopy').onclick = () => navigator.clipboard.writeText($('#lmiUrl').value).then(() => toast('Endereço copiado.'), () => ($('#lmiUrl').select(), toast('Selecionado: use Ctrl+C.')));
+  $('#lmiRotate').onclick = async (e) => {
+    if (!confirm('Gerar um novo código? O endereço atual para de funcionar e precisa ser trocado no LogMeIn.')) return;
+    try {
+      await busy(e.target, () => api('POST', '/api/logmein/config/rotate'));
+      toast('Novo endereço gerado. Atualize no LogMeIn.');
+      loadLogmein();
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   // E-mails (Brevo)
   const mailForm = $('#mailForm');
