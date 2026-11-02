@@ -91,6 +91,19 @@ const transferField = (f) => {
   const k = Object.keys(f).find((x) => /transf/.test(x) && f[x]);
   return k ? f[k] : '';
 };
+// O Rescue não manda "Transferido por" como campo: a transferência aparece no registro da conversa, por exemplo
+// "17:09 Sessão de entrada a partir de: Ellson Ferreira. Comentário: fiscal - nota de duplicidade".
+// Vira "Ellson Ferreira: fiscal - nota de duplicidade", como na coluna do Console Técnico (vale a última transferência).
+function transferFromChat(chat) {
+  const lines = String(chat || '')
+    .split(/\r?\n/)
+    .filter((l) => /(Sess[aã]o de entrada a partir de|Incoming session from)\s*:/i.test(l));
+  if (!lines.length) return '';
+  const l = lines[lines.length - 1].replace(/^.*?(Sess[aã]o de entrada a partir de|Incoming session from)\s*:\s*/i, '');
+  const m = l.match(/^(.+?)\.\s*(?:Coment[aá]rio|Comment)\s*:\s*(.*)$/i);
+  if (m) return m[2].trim() ? `${m[1].trim()}: ${m[2].trim()}` : m[1].trim();
+  return l.replace(/\.\s*$/, '').trim();
+}
 // Bloco de dados da sessão no mesmo formato que a equipe cola manualmente na descrição do ticket.
 // Tempo Total/Hora: tempo de espera do cliente até o técnico iniciar a sessão (+ tempo de trabalho, se já encerrou).
 function rescueLines(s) {
@@ -110,7 +123,7 @@ function rescueLines(s) {
     ['Empresa', f.cfield1],
     ['Telefone para contato', f.cfield2],
     ['Descreva o problema', f.cfield3],
-    ['Transferido por', transferField(f) || s.transferred_by || ''],
+    ['Transferido por', transferField(f) || transferFromChat(f.chatlog) || s.transferred_by || ''],
   ].map(([k, v]) => [k, v || '']);
 }
 // Campos que o cliente preencheu, já com o nome do campo ("Empresa: Posto X").
@@ -219,7 +232,7 @@ async function receive(body) {
         duration(f) || null,
         JSON.stringify(f),
         userId ? 'pendente' : 'ignorado',
-        transferField(f) || (prev ? prev.tech_name || `ID ${prev.tech_id || '?'}` : null),
+        transferField(f) || transferFromChat(f.chatlog) || (prev ? prev.tech_name || `ID ${prev.tech_id || '?'}` : null),
         ts,
         ended ? ts : null,
         ts,
@@ -255,7 +268,8 @@ async function receive(body) {
     ts,
     existing.id,
   ]);
-  if (existing.status === 'convertido' && existing.ticket_number && !existing.ended_at) await logEndOnTicket({ ...existing, notes, work_time: work });
+  if (existing.status === 'convertido' && existing.ticket_number && !existing.ended_at)
+    await logEndOnTicket({ ...existing, notes, work_time: work, raw: JSON.stringify(merged) });
   // A sessão terminou: os rascunhos dos técnicos anteriores também passam a "encerrada" (continuam na lista de cada um).
   await db.all('UPDATE logmein_sessions SET ended_at = ?, updated_at = ? WHERE session_id = ? AND id <> ? AND ended_at IS NULL', [ts, ts, sessionId, existing.id]);
   return { ok: true, created: false };
@@ -264,7 +278,13 @@ async function receive(body) {
 async function logEndOnTicket(s) {
   const t = await db.one('SELECT id FROM tickets WHERE number = ?', [s.ticket_number]);
   if (!t) return;
-  const body = [`Sessão LogMeIn ${s.session_id} encerrada${s.work_time ? ` · duração ${s.work_time}` : ''}.`, s.notes ? `Anotações do técnico no LogMeIn: ${s.notes}` : '']
+  // A transferência só chega no fim (registro da conversa): se o ticket já foi aberto, fica no histórico.
+  const transferred = Object.fromEntries(rescueLines(s))['Transferido por'];
+  const body = [
+    `Sessão LogMeIn ${s.session_id} encerrada${s.work_time ? ` · duração ${s.work_time}` : ''}.`,
+    transferred ? `Transferido por: ${transferred}` : '',
+    s.notes ? `Anotações do técnico no LogMeIn: ${s.notes}` : '',
+  ]
     .filter(Boolean)
     .join('\n');
   await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'sistema', 1, ?, ?)", [t.id, s.user_id, body, now()]);
