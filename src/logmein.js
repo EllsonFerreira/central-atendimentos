@@ -401,9 +401,20 @@ async function markConverted(id, number) {
   }
 }
 
+// Ticket aberto manualmente (sem usar o rascunho) com o ID de uma sessão do próprio técnico: o rascunho dele sai da
+// lista e fica ligado ao ticket (a conversa e a duração entram nele quando a sessão terminar). Só o rascunho de quem
+// abriu o ticket e só com o mesmo ID de sessão; os de outros técnicos da mesma sessão continuam como estão.
+async function linkManual(user, number) {
+  const t = await db.one('SELECT session_id FROM tickets WHERE number = ?', [number]);
+  const sid = String((t && t.session_id) || '').trim();
+  if (!sid) return;
+  const row = await db.one("SELECT id FROM logmein_sessions WHERE session_id = ? AND user_id = ? AND status = 'pendente' ORDER BY id DESC", [sid, user.id]);
+  if (row) await markConverted(row.id, number);
+}
+
 // Últimos envios recebidos (diagnóstico na tela de Configurações).
 async function recent(limit = 10) {
   return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
 }
 
-module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, recent };
+module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, linkManual, recent };
