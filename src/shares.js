@@ -66,13 +66,15 @@ async function email(number, to, user, origin) {
   const t = await ticketOrFail(number);
   const s = (await activeShare(t.id)) ? view(await activeShare(t.id), origin) : await share(number, user, origin);
   const subject = `Ticket ${t.number} — ${t.title} (${t.nome_fantasia})`;
-  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1e293b;max-width:620px">
+  const html = `<div style="font-family:Poppins,Segoe UI,Arial,sans-serif;font-size:14px;color:#1d1d1f;max-width:620px;border-top:4px solid #E30613;padding-top:10px">
+    <p style="margin:0 0 12px;font-weight:700;color:#333136">ACS · Central de Atendimentos</p>
     <p>Olá,</p>
     <p>Segue o acompanhamento do atendimento <b>${esc(t.number)}</b> — ${esc(t.title)}.</p>
     <p>Status atual: <b>${esc(statusByKey(t.status)?.label || t.status)}</b>.</p>
-    <p><a href="${esc(s.url)}" style="background:#0b6fb8;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;display:inline-block">Ver o atendimento</a></p>
-    <p style="color:#64748b;font-size:12px">O link mostra a descrição, os registros do atendimento e os anexos. Válido até ${esc(fmtDay(s.expires_at))}.</p>
-    <p>Atenciosamente,<br>${esc(user.name)} — Central de Atendimentos</p></div>`;
+    <p><a href="${esc(s.url)}" style="background:#E30613;color:#fff;padding:9px 16px;border-radius:8px;text-decoration:none;display:inline-block;font-weight:600">Ver o atendimento</a></p>
+    <p style="color:#6b6b70;font-size:12px">O link mostra a descrição, os registros do atendimento e os anexos. Válido até ${esc(fmtDay(s.expires_at))}.</p>
+    <p>Atenciosamente,<br>${esc(user.name)} — Central de Atendimentos</p>
+    <p style="margin:16px 0 0;padding-top:10px;border-top:1px solid #e6e6e8;font-weight:700;color:#333136;font-size:12px">Seja <span style="color:#E30613">ACS</span>ertivo!</p></div>`;
   const text = `Olá,\n\nSegue o acompanhamento do atendimento ${t.number} — ${t.title}.\nStatus atual: ${statusByKey(t.status)?.label || t.status}.\n\nVer o atendimento: ${s.url}\n(válido até ${fmtDay(s.expires_at)})\n\n${user.name} — Central de Atendimentos`;
   await mailer.send({ to: [{ email: address }], subject, html, text });
   await tickets.addSystemAction(t.id, user.id, `Link do atendimento enviado por e-mail para ${address} por ${user.name}.`);
@@ -130,11 +132,15 @@ function renderPage({ share: s, ticket: t }) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Ticket ${esc(t.number)} — Central de Atendimentos</title>
 <style>
-:root{color-scheme:light dark;--bg:#f2f5f8;--card:#fff;--text:#1e293b;--muted:#64748b;--line:#e2e8f0;--link:#0b6fb8}
-@media (prefers-color-scheme:dark){:root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--line:#334155;--link:#7dbcf2}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 'Segoe UI',system-ui,Arial,sans-serif}
+:root{color-scheme:light dark;--brand:#E30613;--bg:#f6f6f7;--card:#fff;--text:#1d1d1f;--muted:#6b6b70;--line:#e6e6e8;--link:#c4040f}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1c1c1f;--text:#ececee;--muted:#a1a1a8;--line:#2e2e33;--link:#ff6b73}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 'Poppins','Segoe UI',system-ui,Arial,sans-serif;border-top:4px solid var(--brand)}
 .wrap{max-width:860px;margin:0 auto;padding:20px 16px 40px}a{color:var(--link)}
-.brand{color:var(--muted);font-size:12px;margin-bottom:6px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.logo{background:#fff;border-radius:8px;padding:4px 8px;display:inline-flex}.logo img{height:44px;display:block}
+.brand{color:var(--muted);font-size:12px;text-align:right;line-height:1.5}
+h1{font-size:20px;margin:0 0 4px}h1:after{content:'';display:block;width:44px;height:4px;border-radius:2px;background:var(--brand);margin:8px 0 12px}
+h2{font-size:15px;margin:22px 0 8px;display:flex;align-items:center;gap:8px}h2:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--brand)}
 .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600;color:${esc(st.color)};border:1px solid ${esc(st.color)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:10px}
 .kv{display:grid;grid-template-columns:130px 1fr;gap:4px 10px;font-size:13px}.kv dt{color:var(--muted)}.kv dd{margin:0}
@@ -143,9 +149,10 @@ function renderPage({ share: s, ticket: t }) {
 .md h1,.md h2,.md h3{margin:10px 0 6px}.md p{margin:0 0 8px}.md pre{white-space:pre-wrap;background:var(--bg);padding:8px;border-radius:6px}
 .atts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.atts img{height:110px;max-width:220px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
 .att{border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:13px;text-decoration:none}.att small{color:var(--muted)}
-.foot{color:var(--muted);font-size:12px;margin-top:24px}
+.foot{color:var(--muted);font-size:12px;margin-top:28px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.slogan{font-weight:700;color:var(--text)}.slogan em{color:var(--brand);font-style:normal}
 </style></head><body><div class="wrap">
-<div class="brand">Central de Atendimentos · consulta do atendimento</div>
+<div class="top"><span class="logo"><img src="/logo-acs.png" alt="ACS — Automação Comercial e Sistemas"></span><div class="brand">Central de Atendimentos<br>consulta do atendimento</div></div>
 <h1>Ticket ${esc(t.number)} — ${esc(t.title)}</h1>
 <div style="margin-bottom:14px"><span class="badge">${esc(st.label)}</span>${Number(t.is_revenda) ? ' <span class="badge" style="color:var(--muted);border-color:var(--line)">Atendimento de revenda</span>' : ''}</div>
 <div class="card"><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
@@ -153,7 +160,7 @@ function renderPage({ share: s, ticket: t }) {
 <div class="card md">${RichText.toHtml(t.description)}${opening ? attLinks(attsOf(opening.id), s.token) : ''}</div>
 <h2>Registros do atendimento</h2>
 ${items || '<div class="sys">Nenhum registro ainda.</div>'}
-<div class="foot">Página somente para consulta, gerada pela Central de Atendimentos. Link válido até ${esc(fmtDay(s.expires_at))}.</div>
+<div class="foot"><span>Página somente para consulta, gerada pela Central de Atendimentos da ACS. Link válido até ${esc(fmtDay(s.expires_at))}.</span><span class="slogan">Seja <em>ACS</em>ertivo!</span></div>
 </div></body></html>`;
 }
 
@@ -168,8 +175,8 @@ async function attachment(token, attId) {
 }
 
 const expiredPage = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Link indisponível</title></head>
-<body style="font:15px 'Segoe UI',Arial,sans-serif;color:#1e293b;background:#f2f5f8;display:grid;place-items:center;min-height:100vh;margin:0">
-<div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:28px;max-width:420px;text-align:center"><h1 style="font-size:18px;margin:0 0 8px">Link indisponível</h1>
-<p style="color:#64748b;margin:0">Este link de consulta expirou ou foi cancelado. Peça um novo link ao suporte.</p></div></body></html>`;
+<body style="font:15px Poppins,'Segoe UI',Arial,sans-serif;color:#1d1d1f;background:#f6f6f7;display:grid;place-items:center;min-height:100vh;margin:0;border-top:4px solid #E30613">
+<div style="background:#fff;border:1px solid #e6e6e8;border-radius:12px;padding:28px;max-width:420px;text-align:center"><img src="/logo-acs.png" alt="ACS" style="height:56px;margin-bottom:12px"><h1 style="font-size:18px;margin:0 0 8px">Link indisponível</h1>
+<p style="color:#6b6b70;margin:0">Este link de consulta expirou ou foi cancelado. Peça um novo link ao suporte.</p></div></body></html>`;
 
 module.exports = { DAYS, info, share, revoke, email, byToken, renderPage, attachment, expiredPage };

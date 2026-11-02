@@ -385,22 +385,22 @@ function ticketEmail(t, teamLabel, byName) {
     ['Encaminhado por', byName || 'Trello'],
   ].filter(([, v]) => v);
   const subject = `[Ticket ${t.number}] Encaminhado para ${teamLabel} — ${t.nome_fantasia} — ${t.title}`;
-  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1e293b;max-width:680px">
-  <p style="margin:0 0 4px;color:#64748b;font-size:12px">Central de Atendimentos</p>
+  const html = `<div style="font-family:Poppins,Segoe UI,Arial,sans-serif;font-size:14px;color:#1d1d1f;max-width:680px;border-top:4px solid #E30613;padding-top:10px">
+  <p style="margin:0 0 4px;color:#333136;font-size:12px;font-weight:700">ACS · Central de Atendimentos</p>
   <h2 style="margin:0 0 4px;font-size:18px">Ticket ${esc(t.number)} encaminhado para ${esc(teamLabel)}</h2>
   <p style="margin:0 0 14px;font-size:15px"><b>${esc(t.title)}</b></p>
   <table style="border-collapse:collapse;font-size:13px;margin-bottom:16px">${rows
-    .map(([k, v]) => `<tr><td style="padding:3px 14px 3px 0;color:#64748b;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${esc(v)}</td></tr>`)
+    .map(([k, v]) => `<tr><td style="padding:3px 14px 3px 0;color:#6b6b70;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${esc(v)}</td></tr>`)
     .join('')}</table>
   <h3 style="margin:0 0 6px;font-size:14px">Descrição do problema</h3>
-  <div style="border-left:3px solid #0b6fb8;padding:6px 12px;background:#f8fafc;margin-bottom:14px">${RichText.toHtml(t.description)}</div>
+  <div style="border-left:3px solid #E30613;padding:6px 12px;background:#f6f6f7;margin-bottom:14px">${RichText.toHtml(t.description)}</div>
   ${lastNote ? `<h3 style="margin:0 0 6px;font-size:14px">Último registro (${esc(lastNote.user_name || '-')})</h3><div style="white-space:pre-wrap;margin-bottom:14px">${esc(lastNote.body)}</div>` : ''}
-  ${t.attachments.length ? `<p style="margin:0 0 14px;color:#64748b">📎 ${t.attachments.length} anexo(s): ${t.attachments
-    .map((a) => (a.url ? `<a href="${esc(a.url)}" style="color:#0b6fb8">🎬 ${esc(a.filename)}</a>` : esc(a.filename)))
+  ${t.attachments.length ? `<p style="margin:0 0 14px;color:#6b6b70">📎 ${t.attachments.length} anexo(s): ${t.attachments
+    .map((a) => (a.url ? `<a href="${esc(a.url)}" style="color:#c4040f">🎬 ${esc(a.filename)}</a>` : esc(a.filename)))
     .join(', ')}</p>` : ''}
-  <p style="margin:0">${url ? `<a href="${esc(url)}" style="background:#0b6fb8;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;display:inline-block">Abrir o ticket</a>` : ''}
-  ${t.trello_card_url ? ` &nbsp; <a href="${esc(t.trello_card_url)}" style="color:#0b6fb8">Ver card no Trello</a>` : ''}</p>
-  <p style="margin:16px 0 0;color:#94a3b8;font-size:12px">Você recebeu este e-mail porque faz parte da equipe de ${esc(teamLabel)} na Central de Atendimentos.</p>
+  <p style="margin:0">${url ? `<a href="${esc(url)}" style="background:#E30613;color:#fff;padding:8px 14px;border-radius:8px;text-decoration:none;display:inline-block;font-weight:600">Abrir o ticket</a>` : ''}
+  ${t.trello_card_url ? ` &nbsp; <a href="${esc(t.trello_card_url)}" style="color:#c4040f">Ver card no Trello</a>` : ''}</p>
+  <p style="margin:16px 0 0;color:#8a8a90;font-size:12px">Você recebeu este e-mail porque faz parte da equipe de ${esc(teamLabel)} na Central de Atendimentos.</p>
 </div>`;
   const text = [
     `Ticket ${t.number} encaminhado para ${teamLabel}`,
