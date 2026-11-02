@@ -773,16 +773,10 @@ function releaseReservation(viaBeacon) {
 }
 window.addEventListener('pagehide', () => releaseReservation(true));
 
-// Texto inicial da descrição quando o ticket vem de uma sessão do LogMeIn (o técnico completa).
-const logmeinDescription = (d) =>
-  [
-    `Atendimento remoto via **LogMeIn Rescue** — sessão \`${d.session_id}\`.`,
-    d.customer_fields.length ? `**Informado pelo cliente no LogMeIn:** ${d.customer_fields.filter((x) => !/^Problema: /.test(x)).join(' · ')}` : '',
-    d.notes ? `**Anotações do técnico no LogMeIn:** ${d.notes}` : '',
-    `**Problema relatado:** ${d.problem || ''}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+// Texto inicial da descrição quando o ticket vem de uma sessão do LogMeIn: os dados da sessão no mesmo formato
+// que a equipe copia do Console Técnico ("Copiar na área de transferência → Tudo"), uma linha por campo.
+const mdText = (s) => String(s ?? '').replace(/[\\`*_~[\]]/g, '\\$&');
+const logmeinDescription = (d) => d.rescue_lines.map(([k, v]) => `${k}: ${mdText(v)}`.trimEnd()).join('\n');
 
 async function pageNewTicket(main, params = new URLSearchParams()) {
   setNav('novo');
