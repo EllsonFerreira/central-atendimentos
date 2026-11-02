@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Central de Atendimentos</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6fb8'/><path d='M9 12h14M9 17h10M9 22h6' stroke='white' stroke-width='2.5' stroke-linecap='round'/></svg>">
+  <script>
+    // Tema escolhido (claro/escuro) aplicado antes de desenhar a página; "automático" segue o sistema.
+    try { var t = localStorage.getItem('ca_theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app"><div class="boot">Carregando…</div></div>
+  <div id="toasts"></div>
+  <dialog id="dlg"></dialog>
+  <script src="/richtext.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
