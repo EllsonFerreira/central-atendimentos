@@ -82,6 +82,13 @@ dados do ticket, a descrição formatada, o último registro e o link. O envio u
 configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou pelas variáveis `BREVO_API_KEY`,
 `MAIL_SENDER_EMAIL` e `MAIL_SENDER_NAME`). Envios e falhas ficam registrados no histórico do ticket.
 
+### Identidade visual ACS
+
+Telas, página do link do cliente e e-mails seguem o padrão dos relatórios da ACS: vermelho `#E30613`, preto/grafite,
+fonte Poppins, logo (`public/logo-acs.png`), barra vermelha sob os títulos, tabelas com cabeçalho grafite e o slogan
+"Seja ACSertivo!". As cores ficam em variáveis no topo de `public/styles.css`. O layout anterior (azul) está guardado em
+`layout-antigo/`, com instruções no `LEIAME.md` da pasta.
+
 ### Tema claro e escuro
 
 O botão ☀/☾ na barra superior alterna entre tema claro e escuro, e em **Meu perfil → Aparência** há também a opção
