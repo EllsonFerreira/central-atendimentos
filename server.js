@@ -172,11 +172,19 @@ app.post(
   express.urlencoded({ extended: false, limit: '2mb' }),
   express.text({ type: ['text/xml', 'application/xml', 'text/plain'], limit: '2mb' }),
   wrap(async (req, res) => {
-    if (!(await logmein.checkSecret(req.params.secret))) return res.status(404).type('text').send('Not found');
+    if (!(await logmein.checkSecret(req.params.secret))) {
+      await logmein.logRejected(req.params.secret, req.get('content-type'), req.body);
+      return res.status(404).type('text').send('Not found');
+    }
     await logmein.receive(req.body);
     res.type('text').send('OK');
   })
 );
+// Endereço colado sem o código (cortado): registra a tentativa para diagnóstico.
+app.post(['/integracoes/logmein', LOGMEIN_PATH], express.urlencoded({ extended: false, limit: '2mb' }), wrap(async (req, res) => {
+  await logmein.logRejected('', req.get('content-type'), req.body);
+  res.status(404).type('text').send('Not found');
+}));
 app.get(LOGMEIN_PATH + ':secret', wrap(async (req, res) => {
   if (!(await logmein.checkSecret(req.params.secret))) return res.status(404).type('text').send('Not found');
   res.type('text').send('Central de Atendimentos: endereço do LogMeIn Rescue ativo (use POST).');
@@ -187,7 +195,7 @@ app.use('/api', wrap(requireAuth));
 // Sessões do LogMeIn que viraram rascunho de ticket.
 app.get('/api/logmein', wrap(async (req, res) => res.json(await logmein.list(req.user))));
 app.get('/api/logmein/config', requireAdmin, wrap(async (req, res) => {
-  res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.secret()), recent: await logmein.recent() });
+  res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.secret()), recent: await logmein.recent(), rejected: await logmein.rejected() });
 }));
 app.post('/api/logmein/config/rotate', requireAdmin, wrap(async (req, res) => {
   res.json({ url: originOf(req) + LOGMEIN_PATH + (await logmein.rotateSecret()) });
