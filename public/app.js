@@ -777,9 +777,9 @@ window.addEventListener('pagehide', () => releaseReservation(true));
 const logmeinDescription = (d) =>
   [
     `Atendimento remoto via **LogMeIn Rescue** — sessão \`${d.session_id}\`.`,
-    d.customer_fields.length ? `**Informado pelo cliente no LogMeIn:** ${d.customer_fields.join(' · ')}` : '',
+    d.customer_fields.length ? `**Informado pelo cliente no LogMeIn:** ${d.customer_fields.filter((x) => !/^Problema: /.test(x)).join(' · ')}` : '',
     d.notes ? `**Anotações do técnico no LogMeIn:** ${d.notes}` : '',
-    '**Problema relatado:** ',
+    `**Problema relatado:** ${d.problem || ''}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -904,10 +904,10 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
     form.session_id.value = draft.session_id;
     const c = draft.client_id && S.clients.find((x) => x.id === draft.client_id);
     if (c) ac.pick(c);
-    else if (draft.customer_fields[0]) {
-      // Sem cliente reconhecido: já pesquisa pelo que o cliente digitou no LogMeIn.
+    else if (draft.customer_name) {
+      // Sem cliente reconhecido: já pesquisa pela empresa que o cliente digitou no LogMeIn.
       const inp = $('.ac input', form);
-      inp.value = draft.customer_fields[0];
+      inp.value = draft.customer_name;
       inp.dispatchEvent(new Event('input'));
     }
     if (admin && draft.user_id && form.assignee_id) form.assignee_id.value = String(draft.user_id);
