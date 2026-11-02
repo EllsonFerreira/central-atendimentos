@@ -1,0 +1,262 @@
+// Integração com o LogMeIn Rescue (Post-to-URL).
+// O Rescue envia os dados da sessão no início e no fim; cada sessão vira um rascunho de ticket
+// do técnico (identificado pelo "ID do técnico no LogMeIn" do cadastro da equipe), que ele completa e confirma.
+// Rascunhos não têm número, não vão ao Trello e não entram nos relatórios até virarem ticket.
+const crypto = require('crypto');
+const db = require('./db');
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const now = () => new Date().toISOString();
+const MAX_FIELD = 20000;
+
+// ---------- código secreto do endereço (o Rescue não faz login) ----------
+async function secret() {
+  let s = await db.getSetting('logmein_secret');
+  if (!s) {
+    s = crypto.randomBytes(24).toString('base64url');
+    await db.setSetting('logmein_secret', s);
+  }
+  return s;
+}
+async function rotateSecret() {
+  const s = crypto.randomBytes(24).toString('base64url');
+  await db.setSetting('logmein_secret', s);
+  return s;
+}
+async function checkSecret(given) {
+  const s = await secret();
+  const a = Buffer.from(String(given || ''));
+  const b = Buffer.from(s);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// ---------- leitura do envio (formulário HTTP POST ou XML) ----------
+const decodeXml = (s) =>
+  s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+
+// Campos com nome em minúsculas; valores como texto aparado.
+function parse(body) {
+  const out = {};
+  if (typeof body === 'string' && /^\s*</.test(body)) {
+    for (const m of body.matchAll(/<([A-Za-z_][\w.-]*)(?:\s[^>]*)?>([^<]*(?:<!\[CDATA\[[\s\S]*?\]\]>[^<]*)*)<\/\1>/g)) out[m[1].toLowerCase()] = decodeXml(m[2]).trim();
+  } else if (body && typeof body === 'object') {
+    for (const [k, v] of Object.entries(body)) out[String(k).toLowerCase()] = String(Array.isArray(v) ? v[0] : v ?? '').trim();
+  }
+  for (const k of Object.keys(out)) if (out[k].length > MAX_FIELD) out[k] = out[k].slice(0, MAX_FIELD) + '…';
+  return out;
+}
+
+const pick = (f, ...keys) => keys.map((k) => f[k]).find((v) => v) || '';
+// Campos que o cliente preenche no formulário do Rescue (nome, empresa, e-mail, problema…).
+const customerFields = (f) =>
+  Object.keys(f)
+    .filter((k) => /^cfield\d+$/.test(k) && f[k])
+    .sort()
+    .map((k) => f[k]);
+
+const norm = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+// Sugere o cliente da Central pelos campos da sessão: CNPJ, nome fantasia ou razão social.
+async function suggestClient(values) {
+  if (!values.length) return null;
+  const clients = await db.all('SELECT id, nome_fantasia, razao_social, cnpj FROM clients');
+  for (const v of values) {
+    const digits = v.replace(/\D/g, '');
+    if (digits.length === 14) {
+      const c = clients.find((x) => String(x.cnpj || '').replace(/\D/g, '') === digits);
+      if (c) return c.id;
+    }
+  }
+  for (const v of values.map(norm).filter((x) => x.length >= 3)) {
+    const exact = clients.filter((c) => norm(c.nome_fantasia) === v || norm(c.razao_social) === v);
+    if (exact.length === 1) return exact[0].id;
+  }
+  for (const v of values.map(norm).filter((x) => x.length >= 5)) {
+    const part = clients.filter((c) => norm(c.nome_fantasia).includes(v) || norm(c.razao_social).includes(v));
+    if (part.length === 1) return part[0].id;
+  }
+  return null;
+}
+
+async function techUser(f) {
+  const techId = pick(f, 'techid');
+  if (techId) {
+    const u = await db.one('SELECT id FROM users WHERE logmein_tech_id = ? AND active = 1', [techId]);
+    if (u) return u.id;
+  }
+  // Sem ID cadastrado: tenta pelo login único (SSO) ou e-mail do técnico no Rescue.
+  const sso = pick(f, 'techssoid', 'techemail').toLowerCase();
+  if (sso) {
+    const u = await db.one('SELECT id FROM users WHERE (LOWER(email) = ? OR username = ?) AND active = 1', [sso, sso]);
+    if (u) return u.id;
+  }
+  return null;
+}
+
+const zero = (v) => !v || /^[0:.\s]*$/.test(v);
+const duration = (f) => {
+  const w = pick(f, 'worktime');
+  if (zero(w)) return '';
+  if (/^\d+$/.test(w)) {
+    const s = Number(w);
+    return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`;
+  }
+  return w;
+};
+
+// ---------- recebimento ----------
+async function receive(body) {
+  const f = parse(body);
+  const sessionId = pick(f, 'sessionid', 'session_id', 'sessid').slice(0, 100);
+  if (!sessionId) throw fail(400, 'SessionID ausente.');
+  const ts = now();
+  // No início o Rescue manda anotações, tempo de trabalho etc. vazios; preenchidos indicam o fim da sessão.
+  const ended = !!pick(f, 'closingtime', 'endtime', 'notes', 'chatlog') || !zero(f.worktime);
+  const existing = await db.one('SELECT * FROM logmein_sessions WHERE session_id = ?', [sessionId]);
+  const values = customerFields(f);
+  const raw = JSON.stringify(f);
+  if (!existing) {
+    const userId = await techUser(f);
+    await db.all(
+      `INSERT INTO logmein_sessions (session_id, tech_id, tech_name, user_id, customer_name, customer_fields, client_id, notes, work_time, raw, status, started_at, ended_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?, ?)`,
+      [
+        sessionId,
+        pick(f, 'techid') || null,
+        pick(f, 'techname', 'techdescr', 'techssoid') || null,
+        userId,
+        values[0] || pick(f, 'customername', 'name') || null,
+        JSON.stringify(values),
+        await suggestClient(values),
+        pick(f, 'notes') || null,
+        duration(f) || null,
+        raw,
+        ts,
+        ended ? ts : null,
+        ts,
+        ts,
+      ]
+    );
+    return { ok: true, created: true };
+  }
+  // Segundo envio (fim da sessão): completa o rascunho; se já virou ticket, registra no ticket.
+  const notes = pick(f, 'notes') || existing.notes;
+  const work = duration(f) || existing.work_time;
+  await db.all('UPDATE logmein_sessions SET notes = ?, work_time = ?, raw = ?, ended_at = ?, updated_at = ? WHERE id = ?', [
+    notes || null,
+    work || null,
+    raw,
+    existing.ended_at || ts,
+    ts,
+    existing.id,
+  ]);
+  if (existing.status === 'convertido' && existing.ticket_number && !existing.ended_at) await logEndOnTicket({ ...existing, notes, work_time: work });
+  return { ok: true, created: false };
+}
+
+async function logEndOnTicket(s) {
+  const t = await db.one('SELECT id FROM tickets WHERE number = ?', [s.ticket_number]);
+  if (!t) return;
+  const body = [`Sessão LogMeIn ${s.session_id} encerrada${s.work_time ? ` · duração ${s.work_time}` : ''}.`, s.notes ? `Anotações do técnico no LogMeIn: ${s.notes}` : '']
+    .filter(Boolean)
+    .join('\n');
+  await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'sistema', 1, ?, ?)", [t.id, s.user_id, body, now()]);
+}
+
+// ---------- rascunhos ----------
+const view = (s) => ({
+  id: s.id,
+  session_id: s.session_id,
+  tech_id: s.tech_id,
+  tech_name: s.tech_name,
+  user_id: s.user_id,
+  user_name: s.user_name || null,
+  customer_name: s.customer_name,
+  customer_fields: JSON.parse(s.customer_fields || '[]'),
+  client_id: s.client_id,
+  client_name: s.client_name || null,
+  notes: s.notes,
+  work_time: s.work_time,
+  status: s.status,
+  ticket_number: s.ticket_number,
+  started_at: s.started_at,
+  ended_at: s.ended_at,
+});
+const SELECT = `SELECT s.*, u.name AS user_name, c.nome_fantasia AS client_name
+  FROM logmein_sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN clients c ON c.id = s.client_id`;
+
+// Agente: os próprios rascunhos pendentes. Administrador: todos (inclusive os sem técnico identificado).
+async function list(user) {
+  const rows =
+    user.role === 'admin'
+      ? await db.all(`${SELECT} WHERE s.status = 'pendente' ORDER BY s.started_at DESC`)
+      : await db.all(`${SELECT} WHERE s.status = 'pendente' AND s.user_id = ? ORDER BY s.started_at DESC`, [user.id]);
+  return rows.map(view);
+}
+
+async function pendingCount(user) {
+  const r =
+    user.role === 'admin'
+      ? await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND (user_id = ? OR user_id IS NULL)", [user.id])
+      : await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND user_id = ?", [user.id]);
+  return r.n;
+}
+
+async function draftFor(id, user) {
+  const s = await db.one(`${SELECT} WHERE s.id = ?`, [Number(id)]);
+  if (!s || (user.role !== 'admin' && s.user_id !== user.id)) throw fail(404, 'Sessão do LogMeIn não encontrada.');
+  return s;
+}
+
+async function get(id, user) {
+  return view(await draftFor(id, user));
+}
+
+async function discard(id, user) {
+  const s = await draftFor(id, user);
+  if (s.status !== 'pendente') throw fail(400, 'Esta sessão já foi resolvida.');
+  await db.all("UPDATE logmein_sessions SET status = 'descartado', updated_at = ? WHERE id = ?", [now(), s.id]);
+  return { ok: true };
+}
+
+async function assign(id, userId) {
+  const u = await db.one('SELECT id FROM users WHERE id = ? AND active = 1', [Number(userId)]);
+  if (!u) throw fail(400, 'Selecione o técnico.');
+  await db.all("UPDATE logmein_sessions SET user_id = ?, updated_at = ? WHERE id = ? AND status = 'pendente'", [u.id, now(), Number(id)]);
+  return { ok: true };
+}
+
+// Antes de abrir o ticket: confere que o rascunho é do usuário e ainda está pendente.
+async function checkDraft(id, user) {
+  const s = await draftFor(id, user);
+  if (s.status !== 'pendente') throw fail(400, `Esta sessão do LogMeIn já ${s.status === 'convertido' ? `virou o ticket ${s.ticket_number}` : 'foi descartada'}.`);
+  return s;
+}
+
+// Depois de aberto: liga o rascunho ao ticket; se a sessão já terminou, registra duração e anotações.
+async function markConverted(id, number) {
+  const s = await db.one('SELECT * FROM logmein_sessions WHERE id = ?', [Number(id)]);
+  if (!s) return;
+  await db.all("UPDATE logmein_sessions SET status = 'convertido', ticket_number = ?, updated_at = ? WHERE id = ?", [number, now(), s.id]);
+  if (s.ended_at && (s.notes || s.work_time)) await logEndOnTicket({ ...s, ticket_number: number });
+}
+
+// Últimos envios recebidos (diagnóstico na tela de Configurações).
+async function recent(limit = 10) {
+  return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
+}
+
+module.exports = { secret, rotateSecret, checkSecret, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, recent };

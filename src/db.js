@@ -145,6 +145,26 @@ CREATE TABLE IF NOT EXISTS ticket_reservations (
   user_id INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS logmein_sessions (
+  id ${ID},
+  session_id TEXT NOT NULL UNIQUE,
+  tech_id TEXT,
+  tech_name TEXT,
+  user_id INTEGER REFERENCES users(id),
+  customer_name TEXT,
+  customer_fields TEXT,
+  client_id INTEGER REFERENCES clients(id),
+  notes TEXT,
+  work_time TEXT,
+  raw TEXT,
+  status TEXT NOT NULL DEFAULT 'pendente',
+  ticket_number TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_logmein_user ON logmein_sessions(user_id, status);
 CREATE TABLE IF NOT EXISTS catalog (
   id ${ID},
   kind TEXT NOT NULL,
@@ -184,6 +204,7 @@ async function init() {
   await addColumn('tickets', 'is_revenda', 'INTEGER NOT NULL DEFAULT 0'); // atendimento de revenda
   await addColumn('tickets', 'end_client', 'TEXT'); // cliente final atendido pela revenda (opcional)
   await addColumn('users', 'teams', 'TEXT'); // equipes que recebem tickets por e-mail: "qualidade,desenvolvimento"
+  await addColumn('users', 'logmein_tech_id', 'TEXT'); // ID do técnico no LogMeIn Rescue (liga as sessões ao técnico)
   const ts = new Date().toISOString();
   if (!(await one('SELECT id FROM sectors'))) {
     for (const [i, name] of DEFAULT_SECTORS.entries()) await all('INSERT INTO sectors (name, sort, created_at) VALUES (?, ?, ?)', [name, i, ts]);
