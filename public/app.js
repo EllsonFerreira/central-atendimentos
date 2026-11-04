@@ -1111,24 +1111,25 @@ async function ticketOpenedDialog(number, back, renumbered) {
     ['Assunto', t.title],
     ['Status', t.status && statusOf(t.status).label],
     ['Prioridade', t.priority && prioOf(t.priority).label],
-    ['Canal', t.channel],
-    ['ID da sessão', t.session_id],
-    ['Responsável', t.assignee_name],
-    ['Setor', t.sector_name],
-    ['Aberto em', t.created_at && fmt(t.created_at)],
   ].filter(([, v]) => v);
   const text = [`Ticket nº ${number}`, ...rows.map(([k, v]) => `${k}: ${v}`)].join('\n');
   const dlg = $('#dlg');
-  dlg.innerHTML = `<div class="opened" style="padding:22px">
-    <div class="ok-ic">✓</div>
-    <h2>Ticket aberto!</h2>
-    <div class="opened-num"><span>Ticket nº</span><b class="mono stamp ring">${esc(number)}</b></div>
-    ${renumbered ? '<p class="muted small" style="margin:-6px 0 10px">A reserva do número expirou; o ticket recebeu este número.</p>' : ''}
-    <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${k === 'Status' ? badge(t.status) : esc(v)}</dd>`).join('')}</dl>
-    <div class="actions">
-      <button type="button" class="btn ghost" id="opCopy">📋 Copiar dados</button>
-      <button type="button" class="btn ghost" id="opView">Ver ticket</button>
-      <button type="button" class="btn" id="opOk">OK</button>
+  // Retangular: número em destaque à esquerda, dados e botões à direita.
+  dlg.classList.add('dlg-wide');
+  dlg.innerHTML = `<div class="opened">
+    <div class="opened-l">
+      <div class="ok-ic">✓</div>
+      <h2>Ticket aberto!</h2>
+      <div class="opened-num"><span>Ticket nº</span><b class="mono stamp ring">${esc(number)}</b></div>
+      ${renumbered ? '<p class="muted small" style="margin:0">A reserva do número expirou; o ticket recebeu este número.</p>' : ''}
+    </div>
+    <div class="opened-r">
+      <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${k === 'Status' ? badge(t.status) : k === 'Prioridade' ? prio(t.priority) : esc(v)}</dd>`).join('')}</dl>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="opCopy">📋 Copiar dados</button>
+        <button type="button" class="btn ghost" id="opView">Ver ticket</button>
+        <button type="button" class="btn" id="opOk">OK</button>
+      </div>
     </div></div>`;
   let target = back;
   $('#opCopy', dlg).onclick = () =>
@@ -1142,6 +1143,7 @@ async function ticketOpenedDialog(number, back, renumbered) {
   $('#opOk', dlg).focus();
   // OK, Esc ou "Ver ticket": fecha e segue para a tela escolhida.
   await new Promise((resolve) => dlg.addEventListener('close', resolve, { once: true }));
+  dlg.classList.remove('dlg-wide');
   if (location.hash === target) route();
   else location.hash = target;
 }

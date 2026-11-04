@@ -550,14 +550,22 @@ html.vt-fade::view-transition-new(root) { animation: vtIn var(--theme-dur) ease 
 @keyframes rot { to { transform: rotate(360deg); } }
 .btn.ok, .btn.ok:hover { background: #16a34a; animation: pop .35s cubic-bezier(.34, 1.56, .64, 1); }
 @keyframes pop { 50% { transform: scale(1.06); } }
-.opened { text-align: center; }
+dialog.dlg-wide { width: min(760px, calc(100vw - 32px)); }
+.opened { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.opened-l { text-align: center; padding: 22px 18px; background: var(--soft); border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.opened-r { padding: 22px 22px 18px; display: flex; flex-direction: column; justify-content: center; }
+.opened-r .kv { margin-bottom: 14px; }
+@media (max-width: 640px) {
+  .opened { grid-template-columns: 1fr; }
+  .opened-l { border-right: 0; border-bottom: 1px solid var(--line); }
+}
 .opened .ok-ic { width: 46px; height: 46px; margin: 0 auto 8px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 24px; font-weight: 700; display: grid; place-items: center; animation: pop .45s cubic-bezier(.34, 1.56, .64, 1) both; }
 .opened h2 { font-size: 20px; margin-bottom: 4px; }
-.opened-num { margin: 6px 0 14px; }
+.opened-num { margin: 6px 0 4px; }
 .opened-num span { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
-.opened-num b { display: inline-block; font-size: 30px; color: var(--link); letter-spacing: .02em; margin-top: 2px; }
-.opened .kv { text-align: left; grid-template-columns: 120px 1fr; background: var(--soft); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
-.opened .actions { justify-content: center; }
+.opened-num b { display: inline-block; font-size: 26px; color: var(--link); letter-spacing: .02em; margin-top: 2px; }
+.opened .kv { grid-template-columns: 100px 1fr; gap: 8px 10px; font-size: 13.5px; }
+.opened .actions { justify-content: flex-end; }
 .stamp { animation: stamp .5s cubic-bezier(.34, 1.56, .64, 1) both .15s; }
 @keyframes stamp { 0% { opacity: 0; transform: scale(1.6) rotate(-6deg); } 70% { opacity: 1; transform: scale(.96); } 100% { transform: none; } }
 .ring { position: relative; }
