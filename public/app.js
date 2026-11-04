@@ -29,7 +29,10 @@ function toast(msg, type = 'ok') {
   el.className = `toast ${type}`;
   el.textContent = msg;
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), type === 'err' ? 6000 : 3000);
+  setTimeout(() => {
+    el.classList.add('out'); // sai deslizando (instantâneo com as animações desligadas)
+    setTimeout(() => el.remove(), motionOn() ? 220 : 0);
+  }, type === 'err' ? 6000 : 3000);
 }
 
 const fail = (err) => {
@@ -279,15 +282,23 @@ async function refreshCounts() {
   } catch {
     return;
   }
-  for (const s of S.meta.statuses) {
-    const el = $(`[data-count="${s.key}"]`);
-    if (el) el.textContent = S.stats.byStatus[s.key] || 0;
-  }
-  const mine = $('[data-count="mine"]');
-  if (mine) mine.textContent = S.stats.mine;
+  // Contador que aumentou "pula" para chamar a atenção.
+  const setCount = (el, n) => {
+    if (!el) return;
+    const prev = Number(el.textContent);
+    el.textContent = n;
+    if (motionOn() && el.dataset.ready && n > prev) {
+      el.classList.remove('bump');
+      void el.offsetWidth;
+      el.classList.add('bump');
+    }
+    el.dataset.ready = '1';
+  };
+  for (const s of S.meta.statuses) setCount($(`[data-count="${s.key}"]`), S.stats.byStatus[s.key] || 0);
+  setCount($('[data-count="mine"]'), S.stats.mine);
   const lmi = $('[data-count="logmein"]');
   if (lmi) {
-    lmi.textContent = S.stats.logmein || 0;
+    setCount(lmi, S.stats.logmein || 0);
     lmi.classList.toggle('hot', S.stats.logmein > 0);
   }
   if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && !/^#\/logmein(\?|$)/.test(location.hash))
@@ -382,8 +393,137 @@ function updateThemeButton() {
   b.innerHTML = ic(dark ? 'sun' : 'moon');
   b.title = dark ? 'Usar tema claro' : 'Usar tema escuro';
   b.setAttribute('aria-label', b.title);
+  const sel = $('#themeSel'); // Meu perfil aberto: acompanha a troca feita pelo botão
+  if (sel) sel.value = themePref();
 }
 darkQuery.addEventListener('change', updateThemeButton);
+
+// ---------- animações ----------
+// Tudo no navegador (nenhum custo para servidor ou banco). Preferências de cada pessoa, guardadas neste navegador:
+// ligadas/desligadas (padrão: ligadas, mesmo com as animações do Windows desligadas), estilo da troca de tema e duração.
+const MOTION_KEY = 'ca_motion';
+const THEME_ANIM_KEY = 'ca_theme_anim';
+const THEME_DUR_KEY = 'ca_theme_dur';
+const THEME_ANIMS = [['circle', 'Círculo'], ['wipe', 'Cortina'], ['fade', 'Fade'], ['diagonal', 'Diagonal ACS'], ['none', 'Sem animação']];
+const THEME_DUR_DEFAULT = 600;
+function lsGet(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v;
+  } catch {
+    return fallback;
+  }
+}
+function lsSet(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+}
+const motionOn = () => lsGet(MOTION_KEY, 'on') !== 'off';
+const themeAnim = () => {
+  const v = lsGet(THEME_ANIM_KEY, 'circle');
+  return THEME_ANIMS.some(([k]) => k === v) ? v : 'circle';
+};
+const themeDur = () => Math.min(1500, Math.max(250, Number(lsGet(THEME_DUR_KEY, THEME_DUR_DEFAULT)) || THEME_DUR_DEFAULT));
+const applyMotion = () => document.documentElement.classList.toggle('no-motion', !motionOn());
+applyMotion();
+
+// Troca de tema animada a partir do botão ☀/☾ (ou do campo em Meu perfil).
+let themeBusy = false;
+async function switchTheme(pref, origin) {
+  const root = document.documentElement;
+  const willDark = pref === 'auto' ? darkQuery.matches : pref === 'dark';
+  const style = themeAnim();
+  if (themeBusy || !motionOn() || style === 'none' || !document.startViewTransition || willDark === isDark()) return setTheme(pref);
+  themeBusy = true;
+  const dur = themeDur();
+  root.style.setProperty('--theme-dur', dur + 'ms');
+  root.classList.toggle('vt-fade', style === 'fade');
+  const r = (origin || $('#themeToggle') || document.body).getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const vt = document.startViewTransition(() => setTheme(pref));
+  try {
+    await vt.ready;
+    const btn = $('#themeToggle');
+    if (btn) {
+      btn.classList.remove('spin');
+      void btn.offsetWidth;
+      btn.classList.add('spin');
+    }
+    const clips = {
+      circle: [`circle(0px at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`],
+      wipe: ['inset(0 0 100% 0)', 'inset(0 0 0 0)'],
+      // do canto superior direito, no ângulo das linhas diagonais da identidade ACS
+      diagonal: ['polygon(100% 0, 100% 0, 100% 0)', 'polygon(100% 0, -100% 0, 100% 200%)'],
+    };
+    const easing = 'cubic-bezier(.65, 0, .35, 1)';
+    if (clips[style]) root.animate({ clipPath: clips[style] }, { duration: dur, easing, pseudoElement: '::view-transition-new(root)' });
+    if (style === 'diagonal') {
+      // faixa vermelha acompanhando a borda da diagonal
+      const s = document.createElement('div');
+      s.className = 'acs-stripe';
+      document.body.append(s);
+      const ang = (Math.atan2(innerHeight, innerWidth) * 180) / Math.PI;
+      const at = (px, py) => ({ transform: `translate(${px}px, ${py}px) translate(-50%, -50%) rotate(${ang}deg)` });
+      s.animate([at(innerWidth, 0), at(0, innerHeight)], { duration: dur, easing }).finished.then(() => s.remove(), () => s.remove());
+    }
+    await vt.finished;
+  } catch {
+    // se a animação falhar, o tema já foi trocado
+  } finally {
+    root.classList.remove('vt-fade');
+    themeBusy = false;
+  }
+}
+
+// Entrada de cada tela: conteúdo sobe suavemente; no Painel e nos Relatórios, cartões em sequência,
+// números contando e gráficos crescendo. Só na navegação (as atualizações automáticas não animam).
+function animatePage(main) {
+  if (!motionOn()) return;
+  main.classList.remove('page-in', 'charts-in');
+  void main.offsetWidth;
+  main.classList.add('page-in');
+  const cards = $$('.kpis > .card, .status-tiles > .card, .rep-grid > .card', main);
+  if (!cards.length) return;
+  cards.forEach((el, i) => {
+    el.style.setProperty('--i', Math.min(i, 14));
+    el.classList.add('rise');
+  });
+  main.classList.add('charts-in');
+  $$('.chart polyline.ln', main).forEach((l) => {
+    const len = Math.ceil(l.getTotalLength ? l.getTotalLength() : 0);
+    if (!len) return;
+    l.style.strokeDasharray = len;
+    l.style.setProperty('--len', len);
+    l.classList.add('draw');
+  });
+  countUp($$('.kpi .n, .tile .n', main));
+  setTimeout(() => main.classList.remove('charts-in'), 1600); // trocar a visão de um gráfico depois não reanima
+}
+// Números inteiros contando de 0 até o valor (cerca de 0,7 s).
+function countUp(els) {
+  els.forEach((el, i) => {
+    const text = el.textContent.trim();
+    if (!/^\d{1,6}$/.test(text) || text === '0') return;
+    const end = Number(text);
+    const start = performance.now() + i * 45;
+    const step = (now) => {
+      const p = Math.min(1, Math.max(0, (now - start) / 700));
+      el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) requestAnimationFrame(step);
+      else el.textContent = text;
+    };
+    el.textContent = '0';
+    requestAnimationFrame(step);
+  });
+}
+// Enquanto os dados não chegam (ex.: servidor "acordando"), blocos esqueleto no lugar da tela anterior.
+const SKELETON = `<div class="head"><div class="sk" style="width:220px;height:26px"></div></div>
+  <div class="kpis">${'<div class="card kpi"><div class="sk" style="width:60%;height:12px;margin-bottom:10px"></div><div class="sk" style="width:40%;height:26px"></div></div>'.repeat(3)}</div>
+  <div class="card pad">${'<div class="sk" style="height:14px;margin:10px 0"></div>'.repeat(6)}</div>`;
 window.addEventListener('hashchange', () => $('.shell') && $('.shell').classList.remove('open'));
 
 function renderShell() {
@@ -441,7 +581,7 @@ function renderShell() {
     </div>`;
   $('#sideToggle').onclick = toggleSide;
   // As cores vêm de variáveis CSS: a troca vale na hora, sem redesenhar (não perde o que está sendo digitado).
-  $('#themeToggle').onclick = () => setTheme(isDark() ? 'light' : 'dark');
+  $('#themeToggle').onclick = (e) => switchTheme(isDark() ? 'light' : 'dark', e.currentTarget);
   updateThemeButton();
   $('#sideBackdrop').onclick = () => $('.shell').classList.remove('open');
   applySide();
@@ -481,6 +621,11 @@ async function route() {
   const main = $('#main');
   releaseReservation(); // saiu (ou reabriu) a tela de novo ticket sem salvar
   refreshCounts();
+  // Tela anterior: para onde o "OK" do aviso de ticket aberto volta.
+  if (S.curHash !== location.hash) [S.prevHash, S.curHash] = [S.curHash, location.hash];
+  // Se os dados demorarem, mostra blocos esqueleto (só se a tela ainda não tiver sido desenhada).
+  const before = main.innerHTML;
+  const skeleton = setTimeout(() => motionOn() && main.innerHTML === before && (main.innerHTML = SKELETON), 350);
   try {
     let m;
     if (!path || path === '/') await pageDashboard(main);
@@ -497,7 +642,11 @@ async function route() {
     else if (path === '/config') await pageConfig(main);
     else if (path === '/perfil') await pageProfile(main);
     else main.innerHTML = '<div class="empty">Página não encontrada.</div>';
+    clearTimeout(skeleton);
+    animatePage(main);
   } catch (err) {
+    clearTimeout(skeleton);
+    if (main.innerHTML === SKELETON) main.innerHTML = '';
     fail(err);
   }
   window.scrollTo(0, 0);
@@ -929,15 +1078,72 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
     form.description.value = desc.getMarkdown();
     const fd = new FormData(form);
     picker.appendTo(fd);
+    const btn = $('button[type=submit]', form);
+    const label = btn.innerHTML;
+    btn.innerHTML = '<span class="spin-dot"></span> Abrindo…';
     try {
-      const { number, reserved: usedReservation } = await busy($('button[type=submit]', form), () => api('POST', '/api/tickets', fd));
+      const { number, reserved: usedReservation } = await busy(btn, () => api('POST', '/api/tickets', fd));
       S.reservation = null; // número consumido: não liberar ao sair da tela
-      toast(usedReservation ? `Ticket ${number} aberto.` : `A reserva expirou; ticket aberto com o nº ${number}.`);
-      location.hash = `#/tickets/${number}`;
+      btn.disabled = true;
+      btn.classList.add('ok');
+      btn.innerHTML = '✓ Ticket aberto';
+      // "OK" volta para a tela de onde a pessoa veio (Painel, Sessões LogMeIn, lista…).
+      const back = S.prevHash && !/^#\/novo/.test(S.prevHash) ? S.prevHash : draft ? '#/logmein' : '#/';
+      await ticketOpenedDialog(number, back, !usedReservation);
     } catch (err) {
+      btn.innerHTML = label;
       fail(err);
     }
   };
+}
+
+// Aviso "Ticket aberto!": número em destaque e os dados principais do cabeçalho, para copiar e repassar ao cliente.
+async function ticketOpenedDialog(number, back, renumbered) {
+  let t;
+  try {
+    t = await api('GET', `/api/tickets/${number}`);
+  } catch {
+    t = { number };
+  }
+  const rows = [
+    ['Cliente', t.nome_fantasia],
+    ['CNPJ', t.cnpj],
+    ['Assunto', t.title],
+    ['Status', t.status && statusOf(t.status).label],
+    ['Prioridade', t.priority && prioOf(t.priority).label],
+    ['Canal', t.channel],
+    ['ID da sessão', t.session_id],
+    ['Responsável', t.assignee_name],
+    ['Setor', t.sector_name],
+    ['Aberto em', t.created_at && fmt(t.created_at)],
+  ].filter(([, v]) => v);
+  const text = [`Ticket nº ${number}`, ...rows.map(([k, v]) => `${k}: ${v}`)].join('\n');
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<div class="opened" style="padding:22px">
+    <div class="ok-ic">✓</div>
+    <h2>Ticket aberto!</h2>
+    <div class="opened-num"><span>Ticket nº</span><b class="mono stamp ring">${esc(number)}</b></div>
+    ${renumbered ? '<p class="muted small" style="margin:-6px 0 10px">A reserva do número expirou; o ticket recebeu este número.</p>' : ''}
+    <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${k === 'Status' ? badge(t.status) : esc(v)}</dd>`).join('')}</dl>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="opCopy">📋 Copiar dados</button>
+      <button type="button" class="btn ghost" id="opView">Ver ticket</button>
+      <button type="button" class="btn" id="opOk">OK</button>
+    </div></div>`;
+  let target = back;
+  $('#opCopy', dlg).onclick = () =>
+    navigator.clipboard.writeText(text).then(
+      () => toast('Dados do ticket copiados.'),
+      () => toast('Não foi possível copiar: selecione o texto e use Ctrl+C.', 'err')
+    );
+  $('#opView', dlg).onclick = () => ((target = `#/tickets/${number}`), dlg.close());
+  $('#opOk', dlg).onclick = () => dlg.close();
+  dlg.showModal();
+  $('#opOk', dlg).focus();
+  // OK, Esc ou "Ver ticket": fecha e segue para a tela escolhida.
+  await new Promise((resolve) => dlg.addEventListener('close', resolve, { once: true }));
+  if (location.hash === target) route();
+  else location.hash = target;
 }
 
 // ---------- sessões do LogMeIn Rescue (rascunhos de ticket) ----------
@@ -1222,7 +1428,14 @@ async function pageTicket(main, number) {
     try {
       await busy($('button[type=submit]', actForm), () => api('POST', `/api/tickets/${number}/actions`, fd));
       toast('Registro adicionado.');
-      reload();
+      await reload();
+      // o registro novo entra deslizando e fica destacado por um instante
+      const acts = $$('.timeline > .card.act', main);
+      const last = acts[acts.length - 1];
+      if (last && motionOn()) {
+        last.classList.add('new-in');
+        last.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     } catch (err) {
       fail(err);
     }
@@ -2283,10 +2496,44 @@ async function pageProfile(main) {
     </form>
     <div class="card pad" style="max-width:520px;margin-top:16px">
       <h3 style="margin-bottom:10px">Aparência</h3>
-      <div class="field" style="margin:0"><label for="themeSel">Tema</label><select id="themeSel">${opts(THEMES, themePref())}</select></div>
-      <p class="muted small" style="margin:8px 0 0">Vale para este navegador e muda na hora. O botão ☀/☾ na barra superior alterna entre claro e escuro.</p>
+      <div class="field"><label for="themeSel">Tema</label><select id="themeSel">${opts(THEMES, themePref())}</select></div>
+      <div class="field"><label for="motionSel">Animações</label><select id="motionSel">${opts([['on', 'Ligadas'], ['off', 'Desligadas']], motionOn() ? 'on' : 'off')}</select></div>
+      <div class="row">
+        <div class="field"><label for="themeAnimSel">Animação ao trocar o tema</label><select id="themeAnimSel">${opts(THEME_ANIMS, themeAnim())}</select></div>
+        <div class="field"><label for="themeDurIn">Duração: <b id="themeDurLbl">${themeDur()} ms</b></label>
+          <input type="range" id="themeDurIn" min="250" max="1500" step="50" value="${themeDur()}" style="padding:0;accent-color:var(--primary)"></div>
+      </div>
+      <div class="actions" style="justify-content:space-between;align-items:center">
+        <span class="muted small">Padrão: ${THEME_DUR_DEFAULT} ms.</span>
+        <span><button type="button" class="btn ghost sm" id="themeDurReset">Voltar ao padrão</button> <button type="button" class="btn sm" id="themeTry">Testar</button></span>
+      </div>
+      <p class="muted small" style="margin:8px 0 0">Vale para este navegador e muda na hora. O botão ☀/☾ na barra superior alterna entre claro e escuro.
+        Com as animações desligadas, tudo aparece na hora, sem movimento.</p>
     </div>`;
-  $('#themeSel').onchange = (e) => setTheme(e.target.value);
+  $('#themeSel').onchange = (e) => switchTheme(e.target.value, e.target);
+  const syncMotion = () => {
+    const on = motionOn();
+    $('#themeAnimSel').disabled = !on;
+    $('#themeDurIn').disabled = !on;
+  };
+  syncMotion();
+  $('#motionSel').onchange = (e) => {
+    lsSet(MOTION_KEY, e.target.value === 'off' ? 'off' : null);
+    applyMotion();
+    syncMotion();
+  };
+  $('#themeAnimSel').onchange = (e) => lsSet(THEME_ANIM_KEY, e.target.value);
+  const durLbl = () => ($('#themeDurLbl').textContent = `${themeDur()} ms`);
+  $('#themeDurIn').oninput = (e) => {
+    lsSet(THEME_DUR_KEY, Number(e.target.value) === THEME_DUR_DEFAULT ? null : e.target.value);
+    durLbl();
+  };
+  $('#themeDurReset').onclick = () => {
+    lsSet(THEME_DUR_KEY, null);
+    $('#themeDurIn').value = THEME_DUR_DEFAULT;
+    durLbl();
+  };
+  $('#themeTry').onclick = (e) => switchTheme(isDark() ? 'light' : 'dark', e.currentTarget);
   $('#profForm').onsubmit = async (e) => {
     e.preventDefault();
     try {

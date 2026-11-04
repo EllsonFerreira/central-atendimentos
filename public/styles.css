@@ -514,3 +514,79 @@ dialog h2 { margin-bottom: 14px; }
 .tag.tag-revenda { background: color-mix(in srgb, #7c3aed 16%, var(--card)); color: color-mix(in srgb, #7c3aed var(--badge-ink), #fff); margin-left: 6px; }
 .revenda-box { background: var(--soft); border: 1px dashed var(--line); border-radius: 6px; padding: 8px 10px; }
 .danger-text { color: var(--danger) !important; }
+
+/* ---------- animações ----------
+   Rodam só no navegador (nada no servidor/banco) e só com transform/opacity/clip-path (placa de vídeo).
+   Ligadas por padrão; quem desliga em Meu perfil recebe html.no-motion e tudo fica instantâneo. */
+:root { --theme-dur: 600ms; }
+
+/* troca de tema (View Transitions: o navegador "fotografa" a tela e revela a nova) */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.vt-fade::view-transition-old(root) { animation: vtOut var(--theme-dur) ease both; }
+html.vt-fade::view-transition-new(root) { animation: vtIn var(--theme-dur) ease both; }
+@keyframes vtOut { to { opacity: 0; } }
+@keyframes vtIn { from { opacity: 0; } }
+#themeToggle.spin .ic { animation: iconSpin .55s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes iconSpin { from { transform: rotate(-120deg) scale(.2); opacity: 0; } to { transform: none; opacity: 1; } }
+/* faixa vermelha na borda da "Diagonal ACS" */
+.acs-stripe { position: fixed; z-index: 2147483647; pointer-events: none; height: 7px; width: 300vmax; left: 0; top: 0; background: var(--brand); box-shadow: 0 0 0 3px rgba(227, 6, 19, .18); }
+
+/* troca de página */
+#main.page-in { animation: pageIn .18s ease-out both; }
+@keyframes pageIn { from { opacity: 0; transform: translateY(6px); } }
+
+/* Painel e Relatórios ao carregar: cartões em sequência, barras crescendo, linhas sendo desenhadas */
+.rise { animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 45ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.charts-in .chart path.s1, .charts-in .chart path.s2 { transform-box: fill-box; transform-origin: bottom; animation: barGrow .6s cubic-bezier(.2, .7, .2, 1) both .2s; }
+@keyframes barGrow { from { transform: scaleY(0); } }
+.charts-in .bt-bar span { transform-origin: left; animation: barGrowX .6s cubic-bezier(.2, .7, .2, 1) both .2s; }
+@keyframes barGrowX { from { transform: scaleX(0); } }
+.chart polyline.ln.draw { animation: lineDraw .8s ease-out both .2s; }
+@keyframes lineDraw { from { stroke-dashoffset: var(--len); } }
+
+/* ticket aberto: botão vira ✓, número "carimbado" no aviso */
+.btn .spin-dot { width: 12px; height: 12px; border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff; border-radius: 50%; animation: rot .7s linear infinite; }
+@keyframes rot { to { transform: rotate(360deg); } }
+.btn.ok, .btn.ok:hover { background: #16a34a; animation: pop .35s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes pop { 50% { transform: scale(1.06); } }
+.opened { text-align: center; }
+.opened .ok-ic { width: 46px; height: 46px; margin: 0 auto 8px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 24px; font-weight: 700; display: grid; place-items: center; animation: pop .45s cubic-bezier(.34, 1.56, .64, 1) both; }
+.opened h2 { font-size: 20px; margin-bottom: 4px; }
+.opened-num { margin: 6px 0 14px; }
+.opened-num span { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.opened-num b { display: inline-block; font-size: 30px; color: var(--link); letter-spacing: .02em; margin-top: 2px; }
+.opened .kv { text-align: left; grid-template-columns: 120px 1fr; background: var(--soft); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+.opened .actions { justify-content: center; }
+.stamp { animation: stamp .5s cubic-bezier(.34, 1.56, .64, 1) both .15s; }
+@keyframes stamp { 0% { opacity: 0; transform: scale(1.6) rotate(-6deg); } 70% { opacity: 1; transform: scale(.96); } 100% { transform: none; } }
+.ring { position: relative; }
+.ring::after { content: ''; position: absolute; inset: -4px -10px; border: 2px solid var(--brand); border-radius: 8px; opacity: 0; animation: ring .9s ease-out .35s both; }
+@keyframes ring { from { opacity: .9; transform: scale(.9); } to { opacity: 0; transform: scale(1.25); } }
+
+/* novo registro no ticket */
+.act.new-in { animation: newIn .45s cubic-bezier(.2, .7, .2, 1) both, glow 1.6s ease .45s; }
+@keyframes newIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+@keyframes glow { from { box-shadow: 0 0 0 3px rgba(227, 6, 19, .35); } to { box-shadow: 0 0 0 3px transparent; } }
+
+/* contador do menu "pula" quando aumenta */
+.side nav .count.bump { animation: bump .5s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes bump { 40% { transform: scale(1.45); } }
+
+/* avisos entram e saem pela direita; janelas abrem com leve zoom */
+.toast { animation: toastIn .28s cubic-bezier(.2, .7, .2, 1) both; }
+.toast.out { animation: toastOut .22s ease both; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(24px); } }
+@keyframes toastOut { to { opacity: 0; transform: translateX(24px); } }
+dialog[open] { animation: dlgIn .2s cubic-bezier(.2, .7, .2, 1); }
+dialog[open]::backdrop { animation: fadeIn .2s ease; }
+@keyframes dlgIn { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+@keyframes fadeIn { from { opacity: 0; } }
+
+/* carregando: blocos "esqueleto" com brilho enquanto os dados chegam */
+.sk { background: linear-gradient(90deg, var(--hover) 25%, var(--line) 37%, var(--hover) 63%); background-size: 400% 100%; animation: shimmer 1.2s ease infinite; border-radius: 6px; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* animações desligadas (Meu perfil) e impressão: tudo instantâneo */
+html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation: none !important; transition: none !important; }
+@media print { *, *::before, *::after { animation: none !important; } }
