@@ -117,6 +117,19 @@ fonte Poppins, logo (`public/logo-acs.png`), barra vermelha sob os títulos, tab
 "Seja ACSertivo!". As cores ficam em variáveis no topo de `public/styles.css`. O layout anterior (azul) está guardado em
 `layout-antigo/`, com instruções no `LEIAME.md` da pasta.
 
+### Animações
+
+- Rodam só no navegador (nenhum custo para servidor, banco ou Trello) e só com movimento/transparência/recorte.
+- **Troca de tema** (botão ☀/☾): Círculo, Cortina, Fade, Diagonal ACS ou Sem animação; duração padrão 600 ms.
+- **Painel e Relatórios**: cartões em sequência, números contando, barras crescendo e linhas sendo desenhadas.
+- **Ticket aberto**: botão "Abrindo…" → "✓ Ticket aberto" e o aviso **"Ticket aberto!"** com o número em destaque e os
+  dados principais (cliente, CNPJ, assunto, status, prioridade, canal, ID da sessão, responsável, setor, abertura),
+  com **Copiar dados**, **Ver ticket** e **OK** (volta para a tela de onde a pessoa veio).
+- Novo registro no ticket entra com destaque; contadores do menu "pulam" quando aumentam; avisos e janelas animados;
+  blocos de carregamento quando o servidor demora; entrada suave ao trocar de tela. Atualizações automáticas não animam.
+- **Meu perfil → Aparência**: ligar/desligar animações (padrão: ligadas, mesmo com as animações do Windows desligadas),
+  estilo da troca de tema e duração (250 a 1500 ms), com "Voltar ao padrão" e "Testar". Vale por navegador.
+
 ### Tema claro e escuro
 
 O botão ☀/☾ na barra superior alterna entre tema claro e escuro, e em **Meu perfil → Aparência** há também a opção
