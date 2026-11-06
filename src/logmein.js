@@ -341,16 +341,21 @@ const view = (s) => ({
   ticket_number: s.ticket_number,
   started_at: s.started_at,
   ended_at: s.ended_at,
+  updated_at: s.updated_at,
 });
 const SELECT = `SELECT s.*, u.name AS user_name, c.nome_fantasia AS client_name
   FROM logmein_sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN clients c ON c.id = s.client_id`;
 
 // Cada um vê os próprios rascunhos pendentes; o administrador pode ver os de todos os técnicos (para cobrar o registro).
-async function list(user, { all = false } = {}) {
+// status = 'descartado' lista as descartadas nos últimos 7 dias (para restaurar um descarte feito por engano).
+async function list(user, { all = false, status = 'pendente' } = {}) {
+  const discarded = status === 'descartado';
+  const where = discarded ? "s.status = 'descartado' AND s.updated_at >= ?" : "s.status = 'pendente'";
+  const params = discarded ? [new Date(Date.now() - 7 * 86400000).toISOString()] : [];
   const rows =
     user.role === 'admin' && all
-      ? await db.all(`${SELECT} WHERE s.status = 'pendente' ORDER BY s.started_at DESC`)
-      : await db.all(`${SELECT} WHERE s.status = 'pendente' AND s.user_id = ? ORDER BY s.started_at DESC`, [user.id]);
+      ? await db.all(`${SELECT} WHERE ${where} ORDER BY s.started_at DESC`, params)
+      : await db.all(`${SELECT} WHERE ${where} AND s.user_id = ? ORDER BY s.started_at DESC`, [...params, user.id]);
   return rows.map(view);
 }
 
@@ -373,6 +378,14 @@ async function discard(id, user) {
   const s = await draftFor(id, user);
   if (s.status !== 'pendente') throw fail(400, 'Esta sessão já foi resolvida.');
   await db.all("UPDATE logmein_sessions SET status = 'descartado', updated_at = ? WHERE id = ?", [now(), s.id]);
+  return { ok: true };
+}
+
+// Desfazer um descarte: a sessão volta para a lista de quem a descartou (só o dono ou administrador).
+async function restore(id, user) {
+  const s = await draftFor(id, user);
+  if (s.status !== 'descartado') throw fail(400, s.status === 'convertido' ? `Esta sessão já virou o ticket ${s.ticket_number}.` : 'Esta sessão não está descartada.');
+  await db.all("UPDATE logmein_sessions SET status = 'pendente', updated_at = ? WHERE id = ?", [now(), s.id]);
   return { ok: true };
 }
 
@@ -426,4 +439,4 @@ async function recent(limit = 10) {
   return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
 }
 
-module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, assign, checkDraft, markConverted, linkManual, recent };
+module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, restore, assign, checkDraft, markConverted, linkManual, recent };
