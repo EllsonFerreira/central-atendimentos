@@ -1171,23 +1171,45 @@ async function pageLogmein(main, params = new URLSearchParams()) {
   // Cada um vê as próprias sessões; o administrador pode ver as de todos para cobrar o registro dos atendimentos.
   const all = isAdmin() && params.get('todos') === '1';
   const admin = all;
-  const [list, discarded] = await Promise.all([
-    api('GET', '/api/logmein' + (all ? '?todos=1' : '')),
-    api('GET', '/api/logmein?descartadas=1' + (all ? '&todos=1' : '')),
-  ]);
+  // Filtros do administrador ("Ver de todos os técnicos"): situação, período (início da sessão), técnico e cliente.
+  const f = { sit: params.get('sit') || 'pendente', de: params.get('de') || '', ate: params.get('ate') || '', tec: params.get('tec') || '', cli: params.get('cli') || '' };
+  const q = all ? new URLSearchParams({ todos: '1', status: f.sit, ...(f.de ? { from: f.de } : {}), ...(f.ate ? { to: f.ate } : {}) }) : null;
+  const [rawList, discarded] = await Promise.all([api('GET', '/api/logmein' + (q ? '?' + q : '')), all ? [] : api('GET', '/api/logmein?descartadas=1')]);
+  const cliTerm = norm(f.cli).trim();
+  const cliDigits = f.cli.replace(/\D/g, '');
+  const matchesClient = (d) => {
+    const text = [d.client_name, d.customer_name, ...d.customer_fields].join(' ');
+    return norm(text).includes(cliTerm) || (cliDigits.length >= 5 && text.replace(/\D/g, '').includes(cliDigits)); // CNPJ com ou sem pontuação
+  };
+  const list = rawList.filter((d) => (!f.tec || String(d.user_id) === f.tec) && (!cliTerm || matchesClient(d)));
+  const pending = !all || f.sit === 'pendente';
+  const SIT_OPTS = [['pendente', 'Pendentes (sem registro)'], ['auto', 'Descartadas automaticamente (7 dias sem registro)'], ['descartado', 'Todas as descartadas']];
+  const techs = S.users.filter((u) => u.active && u.logmein_tech_id);
   const techOpts = (sel) => `<option value="">Técnico…</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}`;
   const perTech = Object.entries(list.reduce((acc, d) => ((acc[d.user_name || 'Sem técnico'] = (acc[d.user_name || 'Sem técnico'] || 0) + 1), acc), {})).sort((a, b) => b[1] - a[1]);
+  const discardedWhen = (d) => `${d.discard_reason === 'auto' ? 'Descartada automaticamente' : 'Descartada'} em ${esc(fmt(d.updated_at))}`;
   main.innerHTML = `
-    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} para registrar${all ? ' · todos os técnicos' : ''})</span></h1>
+    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} ${pending ? 'para registrar' : 'descartada(s)'}${all ? ' · todos os técnicos' : ''})</span></h1>
       <div class="actions">${isAdmin() ? `<a class="btn ghost" href="${all ? '#/logmein' : '#/logmein?todos=1'}">${all ? 'Ver só as minhas' : 'Ver de todos os técnicos'}</a>` : ''}<button class="btn ghost" id="lmiRefresh">Atualizar</button></div></div>
     <p class="muted small" style="margin-top:-6px">${
       all
-        ? 'Sessões do LogMeIn ainda não registradas nem descartadas, de todos os técnicos.'
-        : 'Cada sessão que você iniciar no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos.'
+        ? 'Sessões do LogMeIn de todos os técnicos. Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente — use a situação "Descartadas automaticamente" para ver quem as deixou vencer.'
+        : 'Cada sessão que você iniciar no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos. Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente.'
     }
-      Use <b>Abrir ticket</b> para completar, ou <b>↗</b> para abrir em outra aba e registrar vários atendimentos ao mesmo tempo.
-      Sessões de teste ou sem atendimento podem ser descartadas.</p>
-    ${all && perTech.length ? `<div class="card pad small" style="margin-bottom:12px"><b>Pendentes por técnico:</b> ${perTech.map(([n, c]) => `${esc(n)} <b>${c}</b>`).join(' · ')}</div>` : ''}
+      Use <b>Abrir ticket</b> para completar, ou <b>↗</b> para abrir em outra aba e registrar vários atendimentos ao mesmo tempo.</p>
+    ${
+      all
+        ? `<form class="card filters" id="lmiFilter" style="margin-bottom:12px">
+        <select name="sit" title="Situação">${opts(SIT_OPTS, f.sit)}</select>
+        <div class="f-dates"><input type="date" name="de" value="${esc(f.de)}" title="Início da sessão a partir de"><input type="date" name="ate" value="${esc(f.ate)}" title="Início da sessão até"></div>
+        <select name="tec" title="Técnico"><option value="">Todos os técnicos</option>${(techs.length ? techs : S.users.filter((u) => u.active)).map((u) => `<option value="${u.id}" ${String(u.id) === f.tec ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
+        <input name="cli" value="${esc(f.cli)}" placeholder="Cliente (nome, empresa ou CNPJ)">
+        <button class="btn" type="submit">Filtrar</button><a class="btn ghost" href="#/logmein?todos=1">Limpar</a>
+      </form>
+      ${!pending && !f.de && !f.ate ? '<p class="muted small" style="margin:-4px 0 10px">Sem período escolhido, mostra as descartadas dos últimos 7 dias.</p>' : ''}`
+        : ''
+    }
+    ${all && perTech.length ? `<div class="card pad small" style="margin-bottom:12px"><b>${pending ? 'Pendentes' : f.sit === 'auto' ? 'Descartadas automaticamente' : 'Descartadas'} por técnico:</b> ${perTech.map(([n, c]) => `${esc(n)} <b>${c}</b>`).join(' · ')}</div>` : ''}
     ${
       list.length
         ? `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Início</th><th>Sessão</th><th>Cliente</th>${admin ? '<th>Técnico</th>' : ''}<th>Situação</th><th></th></tr></thead><tbody>
@@ -1199,15 +1221,20 @@ async function pageLogmein(main, params = new URLSearchParams()) {
           <td>${d.client_name ? `<b>${esc(d.client_name)}</b>` : '<span class="muted">não identificado</span>'}
             ${d.customer_fields.length ? `<div class="muted small">no LogMeIn: ${esc(d.customer_fields.join(' · '))}</div>` : ''}</td>
           ${admin ? `<td>${d.user_id ? esc(d.user_name) : `<select class="lmi-assign" data-id="${d.id}" style="width:auto;font-size:12px">${techOpts(null)}</select><div class="danger-text small">ID ${esc(d.tech_id || '?')} sem cadastro</div>`}</td>` : ''}
-          <td style="white-space:nowrap">${d.ended_at ? `Encerrada${d.work_time ? ` · ${esc(d.work_time)}` : ''}` : '<span class="badge" style="--c:#16a34a">em andamento</span>'}</td>
+          ${
+            pending
+              ? `<td style="white-space:nowrap">${d.ended_at ? `Encerrada${d.work_time ? ` · ${esc(d.work_time)}` : ''}` : '<span class="badge" style="--c:#16a34a">em andamento</span>'}</td>
           <td style="white-space:nowrap;text-align:right">
             <a class="btn sm" href="#/novo?logmein=${d.id}">Abrir ticket</a>
             <a class="btn ghost sm" href="#/novo?logmein=${d.id}" target="_blank" rel="noopener" title="Abrir em outra aba">↗</a>
-            <button class="btn ghost sm" data-discard="${d.id}" title="Descartar esta sessão">Descartar</button></td></tr>`
+            <button class="btn ghost sm" data-discard="${d.id}" title="Descartar esta sessão">Descartar</button></td>`
+              : `<td class="small ${d.discard_reason === 'auto' ? 'danger-text' : 'muted'}">${discardedWhen(d)}</td>
+          <td style="text-align:right"><button class="btn ghost sm" data-restore="${d.id}">↩ Restaurar</button></td>`
+          }</tr>`
         )
         .join('')}
     </tbody></table></div></div>`
-        : `<div class="card"><div class="empty">Nenhuma sessão do LogMeIn aguardando registro.${isAdmin() ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
+        : `<div class="card"><div class="empty">${pending ? 'Nenhuma sessão do LogMeIn aguardando registro.' : 'Nenhuma sessão descartada com esses filtros.'}${isAdmin() && !all ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
     }
     ${
       discarded.length
@@ -1218,7 +1245,7 @@ async function pageLogmein(main, params = new URLSearchParams()) {
           .map(
             (d) => `<tr><td style="white-space:nowrap">${esc(fmt(d.started_at))}</td><td class="mono">${esc(d.session_id)}</td>
             <td>${esc(d.client_name || d.customer_name || '—')}</td>${admin ? `<td>${esc(d.user_name || '—')}</td>` : ''}
-            <td style="white-space:nowrap" class="muted">${esc(fmt(d.updated_at))}</td>
+            <td class="small ${d.discard_reason === 'auto' ? 'danger-text' : 'muted'}">${discardedWhen(d)}</td>
             <td style="text-align:right"><button class="btn ghost sm" data-restore="${d.id}">↩ Restaurar</button></td></tr>`
           )
           .join('')}
@@ -1227,6 +1254,17 @@ async function pageLogmein(main, params = new URLSearchParams()) {
     }`;
   const reload = () => (refreshCounts(), pageLogmein(main, params).catch(fail));
   $('#lmiRefresh').onclick = reload;
+  const filter = $('#lmiFilter');
+  if (filter)
+    filter.onsubmit = (e) => {
+      e.preventDefault();
+      const p = new URLSearchParams({ todos: '1' });
+      for (const k of ['sit', 'de', 'ate', 'tec', 'cli']) {
+        const v = String(filter[k].value || '').trim();
+        if (v && !(k === 'sit' && v === 'pendente')) p.set(k, v);
+      }
+      location.hash = '#/logmein?' + p;
+    };
   const restore = (id) =>
     api('POST', `/api/logmein/${id}/restore`)
       .then(() => {
