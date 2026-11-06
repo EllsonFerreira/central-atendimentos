@@ -342,21 +342,40 @@ const view = (s) => ({
   started_at: s.started_at,
   ended_at: s.ended_at,
   updated_at: s.updated_at,
+  discard_reason: s.discard_reason || null,
 });
 const SELECT = `SELECT s.*, u.name AS user_name, c.nome_fantasia AS client_name
   FROM logmein_sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN clients c ON c.id = s.client_id`;
 
 // Cada um vê os próprios rascunhos pendentes; o administrador pode ver os de todos os técnicos (para cobrar o registro).
-// status = 'descartado' lista as descartadas nos últimos 7 dias (para restaurar um descarte feito por engano).
-async function list(user, { all = false, status = 'pendente' } = {}) {
-  const discarded = status === 'descartado';
-  const where = discarded ? "s.status = 'descartado' AND s.updated_at >= ?" : "s.status = 'pendente'";
-  const params = discarded ? [new Date(Date.now() - 7 * 86400000).toISOString()] : [];
-  const rows =
-    user.role === 'admin' && all
-      ? await db.all(`${SELECT} WHERE ${where} ORDER BY s.started_at DESC`, params)
-      : await db.all(`${SELECT} WHERE ${where} AND s.user_id = ? ORDER BY s.started_at DESC`, [...params, user.id]);
+// status: 'pendente' (padrão), 'descartado' (qualquer motivo) ou 'auto' (descartadas por 7 dias sem movimentação).
+// Descartadas sem período: só as dos últimos 7 dias (para restaurar um descarte feito por engano).
+// from/to (AAAA-MM-DD, horário de Brasília) filtram pelo início da sessão.
+const DAY = 86400000;
+async function list(user, { all = false, status = 'pendente', from = '', to = '' } = {}) {
+  const where = [];
+  const params = [];
+  if (status === 'pendente') where.push("s.status = 'pendente'");
+  else {
+    where.push("s.status = 'descartado'");
+    if (status === 'auto') where.push("s.discard_reason = 'auto'");
+    if (!from && !to) where.push('s.updated_at >= ?') && params.push(new Date(Date.now() - 7 * DAY).toISOString());
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from)) where.push('s.started_at >= ?') && params.push(new Date(`${from}T00:00:00-03:00`).toISOString());
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) where.push('s.started_at < ?') && params.push(new Date(new Date(`${to}T00:00:00-03:00`).getTime() + DAY).toISOString());
+  if (!(user.role === 'admin' && all)) where.push('s.user_id = ?') && params.push(user.id);
+  const rows = await db.all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.started_at DESC LIMIT 2000`, params);
   return rows.map(view);
+}
+
+// Sessões não registradas há 7 dias sem movimentação (de todos os técnicos) são descartadas sozinhas,
+// para a lista não crescer sem fim. Continuam restauráveis por mais 7 dias em "Descartadas recentemente".
+async function expireStale() {
+  const ts = now();
+  const cutoff = new Date(Date.now() - 7 * DAY).toISOString();
+  const r = await db.one("SELECT CAST(COUNT(*) AS INTEGER) AS n FROM logmein_sessions WHERE status = 'pendente' AND updated_at < ?", [cutoff]);
+  if (r.n) await db.all("UPDATE logmein_sessions SET status = 'descartado', discard_reason = 'auto', updated_at = ? WHERE status = 'pendente' AND updated_at < ?", [ts, cutoff]);
+  return r.n;
 }
 
 async function pendingCount(user) {
@@ -377,7 +396,7 @@ async function get(id, user) {
 async function discard(id, user) {
   const s = await draftFor(id, user);
   if (s.status !== 'pendente') throw fail(400, 'Esta sessão já foi resolvida.');
-  await db.all("UPDATE logmein_sessions SET status = 'descartado', updated_at = ? WHERE id = ?", [now(), s.id]);
+  await db.all("UPDATE logmein_sessions SET status = 'descartado', discard_reason = 'manual', updated_at = ? WHERE id = ?", [now(), s.id]);
   return { ok: true };
 }
 
@@ -385,7 +404,7 @@ async function discard(id, user) {
 async function restore(id, user) {
   const s = await draftFor(id, user);
   if (s.status !== 'descartado') throw fail(400, s.status === 'convertido' ? `Esta sessão já virou o ticket ${s.ticket_number}.` : 'Esta sessão não está descartada.');
-  await db.all("UPDATE logmein_sessions SET status = 'pendente', updated_at = ? WHERE id = ?", [now(), s.id]);
+  await db.all("UPDATE logmein_sessions SET status = 'pendente', discard_reason = NULL, updated_at = ? WHERE id = ?", [now(), s.id]);
   return { ok: true };
 }
 
@@ -439,4 +458,4 @@ async function recent(limit = 10) {
   return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
 }
 
-module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, restore, assign, checkDraft, markConverted, linkManual, recent };
+module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, restore, expireStale, assign, checkDraft, markConverted, linkManual, recent };

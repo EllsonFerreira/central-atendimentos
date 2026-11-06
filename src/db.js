@@ -62,6 +62,7 @@ const LOGMEIN_TABLE = `CREATE TABLE IF NOT EXISTS logmein_sessions (
   ticket_number TEXT,
   transferred_by TEXT,
   chat_logged INTEGER NOT NULL DEFAULT 0,
+  discard_reason TEXT,
   started_at TEXT NOT NULL,
   ended_at TEXT,
   created_at TEXT NOT NULL,
@@ -213,6 +214,7 @@ async function init() {
   await addColumn('users', 'logmein_tech_id', 'TEXT'); // ID do técnico no LogMeIn Rescue (liga as sessões ao técnico)
   await addColumn('logmein_sessions', 'transferred_by', 'TEXT'); // técnico anterior quando a sessão muda de técnico
   await addColumn('logmein_sessions', 'chat_logged', 'INTEGER NOT NULL DEFAULT 0'); // conversa já registrada no ticket
+  await addColumn('logmein_sessions', 'discard_reason', 'TEXT'); // descarte: 'manual' ou 'auto' (7 dias sem movimentação)
   // A primeira versão exigia ID de sessão único; agora cada técnico da sessão tem o próprio registro.
   if (usePg)
     await driver.exec(`DO $$ DECLARE r record; BEGIN
