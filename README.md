@@ -103,8 +103,11 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   da mesma sessão não mudam.
 - **Descartou por engano?** O aviso "Sessão descartada" traz **Desfazer** (8 s), e as descartadas dos últimos 7 dias
   ficam em **"Descartadas recentemente"**, no fim da tela, com **Restaurar**.
-- **Visão:** cada um vê só as próprias sessões; administradores têm "Ver de todos os técnicos", com o total pendente
-  por técnico, para cobrar os registros.
+- **Descarte automático:** sessões sem registro há **7 dias sem movimentação** (de todos os técnicos) são descartadas
+  sozinhas (ao iniciar o servidor e a cada hora), marcadas como "descartada automaticamente" e ainda restauráveis.
+- **Visão:** cada um vê só as próprias sessões; administradores têm "Ver de todos os técnicos", com filtros de
+  **situação** (pendentes / descartadas automaticamente / todas as descartadas), **período** (início da sessão),
+  **técnico** e **cliente** (nome, empresa ou CNPJ) e o total por técnico, para cobrar os registros.
 - Sessão transferida ou devolvida à fila: **cada técnico que pegou a sessão tem o próprio rascunho** (o do novo técnico
   traz "Transferido por"); nada sai da lista de ninguém sozinho. Os dois podem abrir ticket com o mesmo ID de sessão
   (ex.: técnico registra a diferença de caixa e o fiscal, a nota de devolução) ou descartar.

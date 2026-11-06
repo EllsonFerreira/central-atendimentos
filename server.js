@@ -194,7 +194,14 @@ app.use('/api', wrap(requireAuth));
 
 // Sessões do LogMeIn que viraram rascunho de ticket.
 app.get('/api/logmein', wrap(async (req, res) =>
-  res.json(await logmein.list(req.user, { all: req.query.todos === '1', status: req.query.descartadas === '1' ? 'descartado' : 'pendente' }))
+  res.json(
+    await logmein.list(req.user, {
+      all: req.query.todos === '1',
+      status: ['pendente', 'descartado', 'auto'].includes(req.query.status) ? req.query.status : req.query.descartadas === '1' ? 'descartado' : 'pendente',
+      from: String(req.query.from || ''),
+      to: String(req.query.to || ''),
+    })
+  )
 ));
 app.post('/api/logmein/:id/restore', wrap(async (req, res) => res.json(await logmein.restore(req.params.id, req.user))));
 app.get('/api/logmein/config', requireAdmin, wrap(async (req, res) => {
@@ -743,4 +750,12 @@ db.init().then(() => {
   if (minutes > 0) {
     setInterval(() => tickets.syncFromTrello().catch((e) => console.error('[trello sync]', e.message)), minutes * 60000);
   }
+  // Sessões do LogMeIn sem registro há 7 dias sem movimentação: descarte automático (ao iniciar e a cada hora).
+  const expire = () =>
+    logmein
+      .expireStale()
+      .then((n) => n && console.log(`[logmein] ${n} sessão(ões) sem registro há 7 dias descartada(s) automaticamente.`))
+      .catch((e) => console.error('[logmein]', e.message));
+  expire();
+  setInterval(expire, 3600000);
 });
