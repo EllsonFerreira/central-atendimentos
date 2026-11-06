@@ -438,6 +438,9 @@ dialog h2 { margin-bottom: 14px; }
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
 .toast { background: #1d1d1f; color: #fff; border-left: 4px solid var(--brand); padding: 10px 14px; border-radius: 8px; max-width: 360px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); font-size: 13px; }
 .toast.err { background: var(--danger); }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast-action { flex: none; margin-left: auto; font: inherit; font-weight: 700; font-size: 12.5px; color: #fff; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.toast-action:hover { background: rgba(255, 255, 255, .26); }
 
 /* ---------- responsivo ---------- */
 @media (max-width: 960px) {

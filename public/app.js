@@ -24,15 +24,29 @@ async function api(method, url, body) {
   return data;
 }
 
-function toast(msg, type = 'ok') {
+// action (opcional): { label, run } vira um botão no aviso, ex.: "Desfazer"; o aviso fica mais tempo na tela.
+function toast(msg, type = 'ok', action = null) {
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   el.textContent = msg;
-  $('#toasts').append(el);
-  setTimeout(() => {
+  const close = () => {
+    if (!el.isConnected) return;
     el.classList.add('out'); // sai deslizando (instantâneo com as animações desligadas)
     setTimeout(() => el.remove(), motionOn() ? 220 : 0);
-  }, type === 'err' ? 6000 : 3000);
+  };
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-action';
+    b.textContent = action.label;
+    b.onclick = () => {
+      close();
+      action.run();
+    };
+    el.append(b);
+  }
+  $('#toasts').append(el);
+  setTimeout(close, action ? 8000 : type === 'err' ? 6000 : 3000);
 }
 
 const fail = (err) => {
@@ -1151,12 +1165,16 @@ async function ticketOpenedDialog(number, back, renumbered) {
 // ---------- sessões do LogMeIn Rescue (rascunhos de ticket) ----------
 // Cada sessão aberta no Rescue chega aqui; o técnico abre o ticket de cada uma (pode abrir várias em abas).
 let logmeinTimer = null;
+let logmeinDiscardedOpen = false;
 async function pageLogmein(main, params = new URLSearchParams()) {
   setNav('logmein');
   // Cada um vê as próprias sessões; o administrador pode ver as de todos para cobrar o registro dos atendimentos.
   const all = isAdmin() && params.get('todos') === '1';
   const admin = all;
-  const list = await api('GET', '/api/logmein' + (all ? '?todos=1' : ''));
+  const [list, discarded] = await Promise.all([
+    api('GET', '/api/logmein' + (all ? '?todos=1' : '')),
+    api('GET', '/api/logmein?descartadas=1' + (all ? '&todos=1' : '')),
+  ]);
   const techOpts = (sel) => `<option value="">Técnico…</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}`;
   const perTech = Object.entries(list.reduce((acc, d) => ((acc[d.user_name || 'Sem técnico'] = (acc[d.user_name || 'Sem técnico'] || 0) + 1), acc), {})).sort((a, b) => b[1] - a[1]);
   main.innerHTML = `
@@ -1190,22 +1208,49 @@ async function pageLogmein(main, params = new URLSearchParams()) {
         .join('')}
     </tbody></table></div></div>`
         : `<div class="card"><div class="empty">Nenhuma sessão do LogMeIn aguardando registro.${isAdmin() ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
+    }
+    ${
+      discarded.length
+        ? `<details class="card pad" id="lmiDiscarded" style="margin-top:14px" ${logmeinDiscardedOpen ? 'open' : ''}>
+        <summary><b>Descartadas recentemente</b> <span class="muted small">(${discarded.length} nos últimos 7 dias — restaure se descartou por engano)</span></summary>
+        <div class="table-wrap" style="margin-top:10px"><table class="table compact"><thead><tr><th>Início</th><th>Sessão</th><th>Cliente</th>${admin ? '<th>Técnico</th>' : ''}<th>Descartada em</th><th></th></tr></thead><tbody>
+        ${discarded
+          .map(
+            (d) => `<tr><td style="white-space:nowrap">${esc(fmt(d.started_at))}</td><td class="mono">${esc(d.session_id)}</td>
+            <td>${esc(d.client_name || d.customer_name || '—')}</td>${admin ? `<td>${esc(d.user_name || '—')}</td>` : ''}
+            <td style="white-space:nowrap" class="muted">${esc(fmt(d.updated_at))}</td>
+            <td style="text-align:right"><button class="btn ghost sm" data-restore="${d.id}">↩ Restaurar</button></td></tr>`
+          )
+          .join('')}
+        </tbody></table></div></details>`
+        : ''
     }`;
   const reload = () => (refreshCounts(), pageLogmein(main, params).catch(fail));
   $('#lmiRefresh').onclick = reload;
+  const restore = (id) =>
+    api('POST', `/api/logmein/${id}/restore`)
+      .then(() => {
+        toast('Sessão restaurada: voltou para a lista.');
+        if (/^#\/logmein(\?|$)/.test(location.hash)) reload(); // "Desfazer" clicado já em outra tela: só atualiza o contador
+        else refreshCounts();
+      })
+      .catch(fail);
+  // Sem pergunta de confirmação: o aviso traz "Desfazer" e a sessão fica em "Descartadas recentemente".
   $$('[data-discard]').forEach(
     (b) =>
       (b.onclick = async () => {
-        if (!confirm('Descartar esta sessão? Ela some da lista e não vira ticket.')) return;
         try {
-          await api('DELETE', `/api/logmein/${b.dataset.discard}`);
-          toast('Sessão descartada.');
+          await busy(b, () => api('DELETE', `/api/logmein/${b.dataset.discard}`));
+          toast('Sessão descartada.', 'ok', { label: 'Desfazer', run: () => restore(b.dataset.discard) });
           reload();
         } catch (err) {
           fail(err);
         }
       })
   );
+  $$('[data-restore]').forEach((b) => (b.onclick = () => busy(b, () => restore(b.dataset.restore))));
+  const det = $('#lmiDiscarded');
+  if (det) det.ontoggle = () => (logmeinDiscardedOpen = det.open); // continua aberta nas atualizações automáticas
   $$('.lmi-assign').forEach(
     (s) =>
       (s.onchange = () =>
