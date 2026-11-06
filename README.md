@@ -101,6 +101,8 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
 - **Ticket aberto manualmente** (Novo ticket) com o ID de uma sessão do próprio técnico: o rascunho dele daquela sessão
   sai da lista sozinho e fica ligado ao ticket (a conversa e a duração entram nele no fim). Rascunhos de outros técnicos
   da mesma sessão não mudam.
+- **Descartou por engano?** O aviso "Sessão descartada" traz **Desfazer** (8 s), e as descartadas dos últimos 7 dias
+  ficam em **"Descartadas recentemente"**, no fim da tela, com **Restaurar**.
 - **Visão:** cada um vê só as próprias sessões; administradores têm "Ver de todos os técnicos", com o total pendente
   por técnico, para cobrar os registros.
 - Sessão transferida ou devolvida à fila: **cada técnico que pegou a sessão tem o próprio rascunho** (o do novo técnico
