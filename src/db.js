@@ -172,6 +172,25 @@ CREATE TABLE IF NOT EXISTS ticket_reservations (
 );
 ${LOGMEIN_TABLE}
 CREATE INDEX IF NOT EXISTS idx_logmein_user ON logmein_sessions(user_id, status);
+CREATE TABLE IF NOT EXISTS rescue_sessions (
+  id ${ID},
+  area TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  start_at TEXT NOT NULL,
+  end_at TEXT,
+  status TEXT,
+  tech_id TEXT,
+  tech_name TEXT,
+  channel TEXT,
+  waiting_sec INTEGER,
+  active_sec INTEGER,
+  work_sec INTEGER,
+  total_sec INTEGER,
+  raw TEXT,
+  synced_at TEXT NOT NULL,
+  UNIQUE (area, session_id, start_at)
+);
+CREATE INDEX IF NOT EXISTS idx_rescue_start ON rescue_sessions(area, start_at);
 CREATE TABLE IF NOT EXISTS catalog (
   id ${ID},
   kind TEXT NOT NULL,
@@ -214,7 +233,9 @@ async function init() {
   await addColumn('users', 'logmein_tech_id', 'TEXT'); // ID do técnico no LogMeIn Rescue (liga as sessões ao técnico)
   await addColumn('logmein_sessions', 'transferred_by', 'TEXT'); // técnico anterior quando a sessão muda de técnico
   await addColumn('logmein_sessions', 'chat_logged', 'INTEGER NOT NULL DEFAULT 0'); // conversa já registrada no ticket
-  await addColumn('logmein_sessions', 'discard_reason', 'TEXT'); // descarte: 'manual' ou 'auto' (7 dias sem movimentação)
+  await addColumn('logmein_sessions', 'discard_reason', 'TEXT');
+  await addColumn('tickets', 'revenda_info', 'TEXT'); // revenda trouxe o problema e o que já tentou: sim / parcial / nao
+  await addColumn('tickets', 'revenda_resolucao', 'TEXT'); // orientamos a revenda / fizemos pela revenda // descarte: 'manual' ou 'auto' (7 dias sem movimentação)
   // A primeira versão exigia ID de sessão único; agora cada técnico da sessão tem o próprio registro.
   if (usePg)
     await driver.exec(`DO $$ DECLARE r record; BEGIN

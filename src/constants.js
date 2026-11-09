@@ -47,4 +47,16 @@ const priorityByKey = (k) => PRIORITIES.find((p) => p.key === k);
 const CATEGORIES = [];
 const CHANNELS = [];
 
-module.exports = { STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL, LEGACY_TRELLO_NAMES, isRemoteChannel, sessionRule };
+// Atendimento de revenda: duas perguntas obrigatórias (só quando "Atendimento de revenda" está marcado),
+// para identificar as revendas que trazem para o suporte um trabalho que seria delas.
+const REVENDA_INFO = [
+  { key: 'sim', label: 'Sim' },
+  { key: 'parcial', label: 'Parcialmente' },
+  { key: 'nao', label: 'Não' },
+];
+const REVENDA_RESOLUCAO = [
+  { key: 'orientamos', label: 'Orientamos a revenda' },
+  { key: 'fizemos', label: 'Fizemos pela revenda' },
+];
+
+module.exports = { REVENDA_INFO, REVENDA_RESOLUCAO, STATUSES, PRIORITIES, TECH_LABEL_COLORS, CATEGORIES, CHANNELS, statusByKey, priorityByKey, isClosed, CLOSED_SQL, LEGACY_TRELLO_NAMES, isRemoteChannel, sessionRule };

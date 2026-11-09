@@ -153,4 +153,352 @@ async function report({ from, to, sector, assignee }) {
   };
 }
 
-module.exports = { report };
+// ======================================================================================
+// Relatórios da gestão (7 abas): visão geral, clientes, técnicos, horários de pico, bugs,
+// tempo de atendimento (LogMeIn) e revendas.
+// - Atendimentos de revenda ficam fora dos números do suporte (revenda = 'separar'), com aba própria.
+// - Tempo real de atendimento vem do LogMeIn: espera na fila e duração da sessão ativa (o tempo
+//   "abertura → conclusão" do ticket não mede o atendimento, porque o ticket é registrado depois).
+// - Sessões: API de relatórios do Rescue (inclui desistências) + envios automáticos das sessões.
+// ======================================================================================
+const { REVENDA_INFO, REVENDA_RESOLUCAO } = require('./constants');
+const QA_DEV = ['qualidade', 'desenvolvimento'];
+const statusLabel = (k) => (STATUSES.find((s) => s.key === k) || { label: k }).label;
+const FORWARD_RE = /→ (Encaminhado p\/ (Qualidade|Desenvolvimento))\s*$/;
+const LABEL_TO_KEY = Object.fromEntries(STATUSES.map((s) => [s.label, s.key]));
+const median = (v) => {
+  if (!v.length) return null;
+  const a = [...v].sort((x, y) => x - y);
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+};
+const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+// Dia da semana (0 = domingo) e hora no horário de Brasília (-03:00).
+const brt = (iso) => new Date(new Date(iso).getTime() - 3 * 3600000);
+const weekday = (iso) => brt(iso).getUTCDay();
+const hourOf = (iso) => brt(iso).getUTCHours();
+const bands = (values, limits, labels) => {
+  const out = labels.map((name) => ({ name, n: 0 }));
+  for (const v of values) out[limits.findIndex((l) => v <= l)].n++;
+  return out;
+};
+const rawOf = (r) => {
+  try {
+    return JSON.parse(r.raw || '{}');
+  } catch {
+    return {};
+  }
+};
+const num = (v) => (/^\d+$/.test(String(v || '')) ? Number(v) : null);
+const countBy = (list, keyOf) => list.reduce((m, x) => (inc(m, keyOf(x)), m), new Map());
+
+async function gestao({ from, to, sector, assignee, module: mod, channel, revenda = 'separar' }) {
+  if (!isDate(from) || !isDate(to) || from > to) throw fail(400, 'Período inválido.');
+  const start = new Date(`${from}T00:00:00${OFFSET}`).toISOString();
+  const end = new Date(`${to}T23:59:59.999${OFFSET}`).toISOString();
+  const spanDays = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
+  if (spanDays > 366) throw fail(400, 'Período máximo: 1 ano.');
+  const inPeriod = (iso) => !!iso && iso >= start && iso <= end;
+  const users = await db.all('SELECT id, name, logmein_tech_id FROM users');
+  const userName = new Map(users.map((u) => [u.id, u.name]));
+  const userByTech = new Map(users.filter((u) => u.logmein_tech_id).map((u) => [String(u.logmein_tech_id), u]));
+  const userIdByName = new Map(users.map((u) => [u.name, u.id]));
+
+  // ---------- tickets (abertos/concluídos no período + bugs ainda em Qualidade/DEV) ----------
+  const filters = [];
+  const fparams = [];
+  if (sector) filters.push('t.sector_id = ?') && fparams.push(Number(sector));
+  if (mod) filters.push('t.category = ?') && fparams.push(mod);
+  if (channel) filters.push('t.channel = ?') && fparams.push(channel);
+  if (Number(assignee)) filters.push('t.assignee_id = ?') && fparams.push(Number(assignee));
+  const all = await db.all(
+    `SELECT t.id, t.number, t.title, t.status, t.category, t.subcategory, t.channel, t.session_id, t.created_at, t.closed_at,
+            t.assignee_id, t.client_id, t.is_revenda, t.revenda_info, t.revenda_resolucao, c.nome_fantasia
+       FROM tickets t JOIN clients c ON c.id = t.client_id
+      WHERE ((t.created_at BETWEEN ? AND ?) OR (t.closed_at BETWEEN ? AND ?) OR t.status IN (?, ?))${filters.length ? ' AND ' + filters.join(' AND ') : ''}`,
+    [start, end, start, end, ...QA_DEV, ...fparams]
+  );
+  const isRev = (t) => Number(t.is_revenda) === 1;
+  const support = revenda === 'incluir' ? all : all.filter((t) => !isRev(t));
+  const opened = support.filter((t) => inPeriod(t.created_at));
+
+  // período anterior de mesmo tamanho (comparação na visão geral)
+  const prevStart = new Date(new Date(start).getTime() - spanDays * 86400000).toISOString();
+  const prev = await db.one(
+    `SELECT CAST(COUNT(*) AS INTEGER) AS n FROM tickets t WHERE t.created_at >= ? AND t.created_at < ?${revenda === 'incluir' ? '' : ' AND t.is_revenda = 0'}${filters.length ? ' AND ' + filters.join(' AND ') : ''}`,
+    [prevStart, start, ...fparams]
+  );
+
+  // ---------- sessões do LogMeIn: API do Rescue + envios automáticos, uma por ID de sessão ----------
+  const facts = new Map();
+  const rescueRows = await db.all(
+    "SELECT session_id, start_at, status, tech_id, tech_name, waiting_sec, active_sec, work_sec FROM rescue_sessions WHERE area = 'session' AND start_at BETWEEN ? AND ?",
+    [start, end]
+  );
+  for (const r of rescueRows) {
+    if (facts.has(r.session_id)) continue;
+    facts.set(r.session_id, { id: r.session_id, entry: r.start_at, wait: r.waiting_sec, active: r.active_sec || r.work_sec || null, techId: r.tech_id, techName: r.tech_name, source: 'api' });
+  }
+  const lmiRows = await db.all(
+    'SELECT session_id, tech_id, tech_name, user_id, raw, started_at, ended_at, status, discard_reason FROM logmein_sessions WHERE started_at BETWEEN ? AND ? ORDER BY id',
+    [start, end]
+  );
+  for (const r of lmiRows) {
+    if (String(r.session_id).startsWith('TESTE')) continue;
+    const f = rawOf(r);
+    const waitSec = num(f.waitingtime);
+    const pick = f.pickuptime ? Date.parse(String(f.pickuptime).replace(' ', 'T') + 'Z') : null;
+    const close = f.closingtime ? Date.parse(String(f.closingtime).replace(' ', 'T') + 'Z') : null;
+    const active = pick && close && close > pick ? Math.round((close - pick) / 1000) : num(f.worktime) || null;
+    const ex = facts.get(r.session_id);
+    if (ex) {
+      // mesma sessão (transferência): a duração vem do envio de fim, que pode estar em outra linha
+      if (ex.source === 'post' && r.ended_at && active && (!ex.active || active > ex.active)) ex.active = active;
+      continue;
+    }
+    const entry = new Date(new Date(r.started_at).getTime() - (waitSec || 0) * 1000).toISOString();
+    facts.set(r.session_id, { id: r.session_id, entry, wait: waitSec, active: r.ended_at ? active : null, techId: r.tech_id, techName: r.tech_name, source: 'post' });
+  }
+  const sessions = [...facts.values()];
+  const waits = sessions.map((s) => s.wait).filter((v) => v !== null && v !== undefined && v >= 0);
+  const actives = sessions.map((s) => s.active).filter((v) => v && v > 0);
+  const missed = await db.all("SELECT session_id, start_at, waiting_sec, total_sec FROM rescue_sessions WHERE area = 'missed' AND start_at BETWEEN ? AND ?", [start, end]);
+  const missedIds = new Set(missed.map((m) => m.session_id));
+  const missedWait = missed.map((m) => m.waiting_sec ?? m.total_sec).filter((v) => v !== null && v !== undefined);
+  const apiOn = !!(await db.getSetting('rescue_authcode'));
+  const attended = sessions.filter((s) => !missedIds.has(s.id)).length;
+  const abandonRate = apiOn && missed.length + attended ? missed.length / (missed.length + attended) : null;
+  const ticketBySession = new Map();
+  for (const t of all) if (t.session_id) ticketBySession.set(String(t.session_id).trim(), t);
+  const sessionOf = (t) => (t.session_id ? facts.get(String(t.session_id).trim()) : null);
+
+  // ---------- bugs: tickets que passaram por Qualidade / Desenvolvimento (pelo histórico) ----------
+  const ids = all.map((t) => t.id);
+  const statusActs = ids.length
+    ? await db.all(
+        `SELECT ticket_id, body, created_at FROM ticket_actions WHERE type = 'sistema' AND (body LIKE 'Status alterado:%' OR body LIKE 'Card movido no Trello:%')
+          AND ticket_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at`,
+        ids
+      )
+    : [];
+  const actsBy = new Map();
+  for (const a of statusActs) (actsBy.get(a.ticket_id) || actsBy.set(a.ticket_id, []).get(a.ticket_id)).push(a);
+  const bugInfo = (t) => {
+    const acts = actsBy.get(t.id) || [];
+    const fwd = acts.filter((a) => FORWARD_RE.test(a.body));
+    let first = fwd.length ? fwd[0].created_at : null;
+    // criado direto em Qualidade/DEV: o status inicial é o "de" da primeira mudança (ou o atual, se nunca mudou)
+    const initialLabel = acts.length ? (acts[0].body.match(/:\s*(.+?)\s*→/) || [])[1] : null;
+    const initial = initialLabel ? LABEL_TO_KEY[initialLabel] : t.status;
+    if (QA_DEV.includes(initial)) first = t.created_at;
+    if (!first) return null;
+    const last = fwd.length ? fwd[fwd.length - 1].created_at : first;
+    return { first, last, stage: QA_DEV.includes(t.status) ? t.status : null };
+  };
+  const bugs = support.map((t) => ({ t, b: bugInfo(t) })).filter((x) => x.b).map(({ t, b }) => ({ ...t, ...b }));
+  const bugsReported = bugs.filter((b) => inPeriod(b.first));
+  const bugsResolved = bugs.filter((b) => isClosed(b.status) && inPeriod(b.closed_at));
+  const bugsOpen = bugs.filter((b) => b.stage);
+  const days = (a, b) => (new Date(b) - new Date(a)) / 86400000;
+
+  // ---------- clientes ----------
+  const byClient = new Map();
+  for (const t of opened) {
+    const c = byClient.get(t.client_id) || { name: t.nome_fantasia, n: 0, modules: new Map(), bugs: 0, sessions: 0, activeSec: 0, last: t.created_at };
+    c.n++;
+    inc(c.modules, t.category || 'Sem categoria');
+    if (t.created_at > c.last) c.last = t.created_at;
+    const s = sessionOf(t);
+    if (s) {
+      c.sessions++;
+      c.activeSec += s.active || 0;
+    }
+    byClient.set(t.client_id, c);
+  }
+  for (const b of bugsReported) if (byClient.get(b.client_id)) byClient.get(b.client_id).bugs++;
+  const clientIds = [...byClient.keys()];
+  const firstEver = clientIds.length
+    ? await db.all(`SELECT client_id, MIN(created_at) AS first FROM tickets WHERE client_id IN (${clientIds.map(() => '?').join(',')}) GROUP BY client_id`, clientIds)
+    : [];
+  const clients = [...byClient.values()]
+    .sort((a, b) => b.n - a.n)
+    .map((c) => ({ name: c.name, n: c.n, module: [...c.modules.entries()].sort((a, b) => b[1] - a[1])[0][0], bugs: c.bugs, sessions: c.sessions, activeHours: c.activeSec / 3600, last: c.last }));
+
+  // ---------- técnicos ----------
+  const techs = new Map();
+  const techRow = (uid, name) => {
+    const k = uid ? `u${uid}` : `n${name || '?'}`;
+    if (!techs.has(k)) techs.set(k, { name: uid ? userName.get(uid) || `#${uid}` : name || 'Sem responsável', tickets: 0, sessions: 0, active: [], waits: [], drafts: 0, registered: 0, pending: 0, autoDiscarded: 0 });
+    return techs.get(k);
+  };
+  for (const t of opened) techRow(t.assignee_id).tickets++;
+  for (const s of sessions) {
+    const u = s.techId && userByTech.get(String(s.techId));
+    const uid = u ? u.id : userIdByName.get(s.techName);
+    if (!uid && !s.techName) continue;
+    const r = techRow(uid, s.techName);
+    r.sessions++;
+    if (s.active) r.active.push(s.active);
+    if (s.wait !== null && s.wait !== undefined) r.waits.push(s.wait);
+  }
+  for (const d of lmiRows) {
+    if (!d.user_id) continue;
+    const r = techRow(d.user_id);
+    r.drafts++;
+    if (d.status === 'convertido') r.registered++;
+    if (d.status === 'pendente') r.pending++;
+    if (d.status === 'descartado' && d.discard_reason === 'auto') r.autoDiscarded++;
+  }
+  const techList = [...techs.values()]
+    .filter((t) => t.tickets || t.sessions || t.drafts)
+    .map(({ active, waits, ...t }) => ({ ...t, activeAvg: mean(active), waitAvg: mean(waits), registrationRate: t.drafts ? t.registered / t.drafts : null }))
+    .sort((a, b) => b.tickets + b.sessions - (a.tickets + a.sessions));
+
+  // ---------- horários de pico (hora em que o cliente entrou na fila) ----------
+  const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
+  const waitByHour = Array.from({ length: 24 }, () => []);
+  for (const s of sessions) {
+    heat[weekday(s.entry)][hourOf(s.entry)]++;
+    if (s.wait !== null && s.wait !== undefined) waitByHour[hourOf(s.entry)].push(s.wait);
+  }
+  const missedHeat = Array.from({ length: 7 }, () => Array(24).fill(0));
+  for (const m of missed) missedHeat[weekday(m.start_at)][hourOf(m.start_at)]++;
+  // quantas vezes cada dia da semana aparece no período (para "média por dia")
+  const weekdayCount = Array(7).fill(0);
+  for (let d = new Date(`${from}T12:00:00${OFFSET}`); localDay(d.toISOString()) <= to; d = new Date(d.getTime() + 86400000)) weekdayCount[weekday(d.toISOString())]++;
+
+  // ---------- revendas: quem traz para o suporte o trabalho que seria dela ----------
+  const revTickets = all.filter((t) => isRev(t) && inPeriod(t.created_at));
+  const revMap = new Map();
+  for (const t of revTickets) {
+    const r = revMap.get(t.client_id) || { name: t.nome_fantasia, n: 0, info: {}, reso: {}, sessionSec: 0, modules: new Map(), bugs: 0, tickets: [] };
+    r.n++;
+    if (t.revenda_info) r.info[t.revenda_info] = (r.info[t.revenda_info] || 0) + 1;
+    if (t.revenda_resolucao) r.reso[t.revenda_resolucao] = (r.reso[t.revenda_resolucao] || 0) + 1;
+    const s = sessionOf(t);
+    if (s && s.active) r.sessionSec += s.active;
+    inc(r.modules, t.category || 'Sem categoria');
+    if (bugInfo(t)) r.bugs++;
+    r.tickets.push({ number: t.number, title: t.title, module: t.category, status: statusLabel(t.status), info: t.revenda_info, reso: t.revenda_resolucao, created_at: t.created_at, minutes: s && s.active ? s.active / 60 : null });
+    revMap.set(t.client_id, r);
+  }
+  const revendas = [...revMap.values()]
+    .map((r) => ({
+      name: r.name,
+      n: r.n,
+      answered: (r.reso.fizemos || 0) + (r.reso.orientamos || 0),
+      fizemos: r.reso.fizemos || 0,
+      orientamos: r.reso.orientamos || 0,
+      semInfo: r.info.nao || 0,
+      parcial: r.info.parcial || 0,
+      comInfo: r.info.sim || 0,
+      hours: r.sessionSec / 3600,
+      bugs: r.bugs,
+      modules: top(r.modules, 5),
+      tickets: r.tickets.sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    }))
+    .sort((a, b) => b.fizemos - a.fizemos || b.semInfo - a.semInfo || b.n - a.n);
+
+  // ---------- resultado ----------
+  const weekKey = (iso) => {
+    const d = brt(iso);
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    return d.toISOString().slice(0, 10);
+  };
+  const weekly = new Map();
+  const wk = (k) => weekly.get(k) || weekly.set(k, { week: k, reported: 0, resolved: 0 }).get(k);
+  for (const b of bugsReported) wk(weekKey(b.first)).reported++;
+  for (const b of bugsResolved) wk(weekKey(b.closed_at)).resolved++;
+  const moduleTime = new Map();
+  for (const s of sessions) {
+    const t = ticketBySession.get(String(s.id));
+    if (!t || !s.active) continue;
+    const k = t.category || 'Sem categoria';
+    (moduleTime.get(k) || moduleTime.set(k, []).get(k)).push(s.active);
+  }
+  const drafts = lmiRows.filter((d) => d.user_id);
+  return {
+    from,
+    to,
+    spanDays,
+    revenda,
+    apiOn,
+    dataSince: (await db.one('SELECT MIN(started_at) AS d FROM logmein_sessions')).d,
+    apiSince: (await db.one('SELECT MIN(start_at) AS d FROM rescue_sessions')).d,
+    overview: {
+      tickets: opened.length,
+      ticketsPrev: prev.n,
+      clients: byClient.size,
+      recurring: clients.filter((c) => c.n >= 5).length,
+      sessions: sessions.length,
+      waitMedian: median(waits),
+      waitAvg: mean(waits),
+      activeAvg: mean(actives),
+      activeMedian: median(actives),
+      missed: missed.length,
+      abandonRate,
+      bugsReported: bugsReported.length,
+      bugsQa: bugsOpen.filter((b) => b.stage === 'qualidade').length,
+      bugsDev: bugsOpen.filter((b) => b.stage === 'desenvolvimento').length,
+      registrationRate: drafts.length ? drafts.filter((d) => d.status === 'convertido').length / drafts.length : null,
+      byModule: top(countBy(opened, (t) => t.category || 'Sem categoria'), 10),
+      byClient: clients.slice(0, 10).map((c) => ({ name: c.name, n: c.n })),
+    },
+    clients: {
+      list: clients.slice(0, 50),
+      total: clients.length,
+      recurring: clients.filter((c) => c.n >= 5).length,
+      newClients: firstEver.filter((r) => inPeriod(r.first)).length,
+      avg: clients.length ? opened.length / clients.length : null,
+    },
+    techs: techList,
+    peak: { heat, missedHeat, weekdayCount, byHour: heat.reduce((acc, row) => acc.map((v, h) => v + row[h]), Array(24).fill(0)), waitByHour: waitByHour.map((v) => mean(v)) },
+    bugs: {
+      reported: bugsReported.length,
+      resolved: bugsResolved.length,
+      qa: bugsOpen.filter((b) => b.stage === 'qualidade').length,
+      dev: bugsOpen.filter((b) => b.stage === 'desenvolvimento').length,
+      avgDaysToResolve: mean(bugsResolved.map((b) => days(b.first, b.closed_at))),
+      byModule: top(countBy(bugsReported, (b) => b.category || 'Sem categoria'), 10),
+      byClient: top(countBy(bugsReported, (b) => b.nome_fantasia), 10),
+      weekly: [...weekly.values()].sort((a, b) => a.week.localeCompare(b.week)),
+      open: bugsOpen
+        .map((b) => ({ number: b.number, title: b.title, module: b.category, client: b.nome_fantasia, stage: b.stage, stageLabel: statusLabel(b.stage), days: days(b.last, new Date().toISOString()) }))
+        .sort((a, b) => b.days - a.days),
+    },
+    time: {
+      sessions: sessions.length,
+      waitAvg: mean(waits),
+      waitMedian: median(waits),
+      waitMax: waits.length ? Math.max(...waits) : null,
+      waitOver15: waits.length ? waits.filter((v) => v > 900).length / waits.length : null,
+      waitOver30: waits.length ? waits.filter((v) => v > 1800).length / waits.length : null,
+      waitBands: bands(waits, [300, 900, 1800, 3600, Infinity], ['até 5 min', '5 a 15 min', '15 a 30 min', '30 a 60 min', 'mais de 1 h']),
+      activeAvg: mean(actives),
+      activeMedian: median(actives),
+      activeBands: bands(actives, [300, 600, 1200, 3600, Infinity], ['até 5 min', '5 a 10 min', '10 a 20 min', '20 a 60 min', 'mais de 1 h']),
+      byModule: [...moduleTime.entries()].map(([name, v]) => ({ name, n: v.length, avg: mean(v) })).sort((a, b) => b.avg - a.avg).slice(0, 12),
+      missed: missed.length,
+      missedWaitAvg: mean(missedWait),
+      missedWaitMedian: median(missedWait),
+      abandonRate,
+      missedByHour: missed.reduce((acc, m) => (acc[hourOf(m.start_at)]++, acc), Array(24).fill(0)),
+      missedByWeekday: missed.reduce((acc, m) => (acc[weekday(m.start_at)]++, acc), Array(7).fill(0)),
+    },
+    revendas: {
+      tickets: revTickets.length,
+      revendas: revendas.length,
+      answered: revTickets.filter((t) => t.revenda_info && t.revenda_resolucao).length,
+      fizemos: revTickets.filter((t) => t.revenda_resolucao === 'fizemos').length,
+      semInfo: revTickets.filter((t) => t.revenda_info === 'nao').length,
+      hours: revendas.reduce((a, r) => a + r.hours, 0),
+      bugs: revendas.reduce((a, r) => a + r.bugs, 0),
+      list: revendas,
+      modules: top(countBy(revTickets, (t) => t.category || 'Sem categoria'), 10),
+      infoLabels: REVENDA_INFO,
+      resoLabels: REVENDA_RESOLUCAO,
+    },
+  };
+}
+
+module.exports = { report, gestao };

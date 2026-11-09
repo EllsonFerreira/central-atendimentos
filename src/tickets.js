@@ -2,7 +2,7 @@
 const db = require('./db');
 const trello = require('./trello');
 const catalog = require('./catalog');
-const { STATUSES, statusByKey, priorityByKey, isClosed, sessionRule } = require('./constants');
+const { STATUSES, statusByKey, priorityByKey, isClosed, sessionRule, REVENDA_INFO, REVENDA_RESOLUCAO } = require('./constants');
 const mailer = require('./mailer');
 const RichText = require('../public/richtext');
 
@@ -279,6 +279,8 @@ function autoTitle(category, subcategory, description) {
   return first.trim().length > 80 ? first.trim().slice(0, 77) + '…' : first.trim();
 }
 
+const revendaValue = (list, v) => (list.some((x) => x.key === v) ? v : null);
+
 async function createTicket(fields, files, user) {
   const description = String(fields.description || '').trim();
   const clientId = Number(fields.client_id);
@@ -291,7 +293,11 @@ async function createTicket(fields, files, user) {
   // Atendimento de revenda: a revenda é o cliente do ticket; "cliente final" é opcional.
   const isRevenda = ['1', 'true', 'on', true, 1].includes(fields.is_revenda);
   const endClient = isRevenda ? String(fields.end_client || '').trim().slice(0, 200) || null : null;
+  const revInfo = isRevenda ? revendaValue(REVENDA_INFO, fields.revenda_info) : null;
+  const revResolucao = isRevenda ? revendaValue(REVENDA_RESOLUCAO, fields.revenda_resolucao) : null;
   if (!clientId) throw fail(400, 'Selecione o cliente.');
+  if (isRevenda && !revInfo) throw fail(400, 'Atendimento de revenda: informe se a revenda trouxe o problema e o que já tentou.');
+  if (isRevenda && !revResolucao) throw fail(400, 'Atendimento de revenda: informe como foi resolvido.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
   if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
   const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
@@ -353,7 +359,8 @@ async function createTicket(fields, files, user) {
   );
   await saveAttachments(ticket.id, action.id, files);
   await saveLinks(ticket.id, action.id, links);
-  if (isRevenda) await db.all('UPDATE tickets SET is_revenda = 1, end_client = ? WHERE id = ?', [endClient, ticket.id]);
+  if (isRevenda)
+    await db.all('UPDATE tickets SET is_revenda = 1, end_client = ?, revenda_info = ?, revenda_resolucao = ? WHERE id = ?', [endClient, revInfo, revResolucao, ticket.id]);
 
   const followerIds = new Set(isAdmin ? [].concat(fields.followers || []).map(Number).filter(Boolean) : [user.id]);
   if (assigneeId) followerIds.add(assigneeId);
@@ -546,6 +553,13 @@ async function updateTicket(number, fields, user) {
     if (on !== Number(t.is_revenda || 0)) set('is_revenda', on, on ? 'Marcado como atendimento de revenda' : 'Desmarcado como atendimento de revenda');
     const ec = on ? String(fields.end_client || '').trim().slice(0, 200) || null : null;
     if (ec !== (t.end_client || null)) set('end_client', ec, `Cliente final: ${ec || '-'}`);
+    // As duas perguntas da revenda acompanham a marcação (desmarcar limpa; ao marcar, são obrigatórias).
+    const info = on ? revendaValue(REVENDA_INFO, fields.revenda_info !== undefined ? fields.revenda_info : t.revenda_info) : null;
+    const reso = on ? revendaValue(REVENDA_RESOLUCAO, fields.revenda_resolucao !== undefined ? fields.revenda_resolucao : t.revenda_resolucao) : null;
+    if (on && (!info || !reso)) throw fail(400, 'Atendimento de revenda: responda se a revenda trouxe o problema e o que já tentou, e como foi resolvido.');
+    const lbl = (list, k) => (list.find((x) => x.key === k) || { label: '-' }).label;
+    if (info !== (t.revenda_info || null)) set('revenda_info', info, `Revenda trouxe o problema e o que já tentou: ${lbl(REVENDA_INFO, info)}`);
+    if (reso !== (t.revenda_resolucao || null)) set('revenda_resolucao', reso, `Como foi resolvido: ${lbl(REVENDA_RESOLUCAO, reso)}`);
   }
   // Transferência de setor (só administradores): categoria/subcategoria do setor antigo deixam de valer.
   let transferTo = null;
