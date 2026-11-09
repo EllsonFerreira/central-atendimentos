@@ -249,7 +249,8 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     const waitSec = num(f.waitingtime);
     const pick = f.pickuptime ? Date.parse(String(f.pickuptime).replace(' ', 'T') + 'Z') : null;
     const close = f.closingtime ? Date.parse(String(f.closingtime).replace(' ', 'T') + 'Z') : null;
-    const active = pick && close && close > pick ? Math.round((close - pick) / 1000) : num(f.worktime) || null;
+    // worktime = tempo de atendimento ("Tempo Total" − espera); fechamento − pickup só se o LogMeIn não mandar o worktime
+    const active = num(f.worktime) || (pick && close && close > pick ? Math.round((close - pick) / 1000) : null);
     const ex = facts.get(r.session_id);
     if (ex) {
       // mesma sessão (transferência): a duração vem do envio de fim, que pode estar em outra linha
