@@ -133,7 +133,7 @@ function renderPage({ share: s, ticket: t }) {
 <meta name="robots" content="noindex, nofollow"><title>Ticket ${esc(t.number)} — Central de Atendimentos</title>
 <style>
 :root{color-scheme:light dark;--brand:#E30613;--bg:#f6f6f7;--card:#fff;--text:#1d1d1f;--muted:#6b6b70;--line:#e6e6e8;--link:#c4040f}
-@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1c1c1f;--text:#ececee;--muted:#a1a1a8;--line:#2e2e33;--link:#ff6b73}}
+@media (prefers-color-scheme:dark){:root{--bg:#26252a;--card:#302f35;--text:#f0f0f2;--muted:#a9a9af;--line:#403f46;--link:#ff6b73}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 'Poppins','Segoe UI',system-ui,Arial,sans-serif;border-top:4px solid var(--brand)}
 .wrap{max-width:860px;margin:0 auto;padding:20px 16px 40px}a{color:var(--link)}
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--line)}
