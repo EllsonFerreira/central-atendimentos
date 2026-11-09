@@ -15,7 +15,8 @@ const reports = require('./src/reports');
 const mailer = require('./src/mailer');
 const shares = require('./src/shares');
 const logmein = require('./src/logmein');
-const { STATUSES, PRIORITIES, CLOSED_SQL } = require('./src/constants');
+const rescue = require('./src/rescue');
+const { STATUSES, PRIORITIES, CLOSED_SQL, REVENDA_INFO, REVENDA_RESOLUCAO } = require('./src/constants');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -241,6 +242,8 @@ app.get('/api/meta', wrap(async (req, res) => {
   res.json({
     statuses: STATUSES,
     priorities: PRIORITIES,
+    revendaInfo: REVENDA_INFO,
+    revendaResolucao: REVENDA_RESOLUCAO,
     channels: c.channels.map((x) => x.name),
     categories: c.categories.filter((x) => x.sector_id === Number(req.user.sector_id)).map((x) => x.name),
   });
@@ -469,6 +472,25 @@ app.get('/api/reports', requireAdmin, wrap(async (req, res) => {
   const { from, to, assignee } = req.query;
   res.json(await reports.report({ from, to, assignee, sector: sectorScope(req) }));
 }));
+// Relatórios da gestão (7 abas). revenda=separar (padrão) deixa os atendimentos de revenda fora dos números do suporte.
+app.get('/api/reports/gestao', requireAdmin, wrap(async (req, res) => {
+  const { from, to, assignee, module, channel, revenda } = req.query;
+  res.json(await reports.gestao({ from, to, assignee, module, channel, revenda: revenda === 'incluir' ? 'incluir' : 'separar', sector: sectorScope(req) }));
+}));
+
+// ---------- API de relatórios do LogMeIn Rescue (desistências e histórico das sessões) ----------
+// A senha do Rescue é usada só para pedir o código de acesso e não é guardada.
+app.get('/api/settings/rescue', requireAdmin, wrap(async (req, res) => res.json(await rescue.config())));
+app.post('/api/settings/rescue', requireAdmin, wrap(async (req, res) => {
+  const { email, pwd, node } = req.body || {};
+  res.json(await rescue.authorize(email, pwd, node));
+}));
+app.put('/api/settings/rescue/node', requireAdmin, wrap(async (req, res) => res.json(await rescue.setNode(req.body && req.body.node))));
+app.post('/api/settings/rescue/sync', requireAdmin, wrap(async (req, res) => {
+  rescue.queue();
+  res.json({ ok: true });
+}));
+app.delete('/api/settings/rescue', requireAdmin, wrap(async (req, res) => res.json(await rescue.disconnect())));
 
 // Dashboards escolhidos por usuário (Painel e Relatórios): lista ordenada de ids de widgets,
 // o formato de cada um (ex.: { serie: 'linhas' }) e a largura (ex.: { serie: 'half' }).
@@ -620,13 +642,13 @@ app.get('/api/export.csv', wrap(async (req, res) => {
   const rows = await db.all(
     `SELECT t.number, s.name AS setor, c.nome_fantasia, t.title, t.status, t.priority, t.category, t.subcategory, t.channel,
             t.session_id, t.requester_name, a.name AS responsavel, t.created_at, t.closed_at, t.trello_card_url,
-            t.is_revenda, t.end_client
+            t.is_revenda, t.end_client, t.revenda_info, t.revenda_resolucao
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
        LEFT JOIN sectors s ON s.id = t.sector_id
       ${exportWhere.length ? 'WHERE ' + exportWhere.join(' AND ') : ''} ORDER BY t.number`,
     exportParams
   );
-  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello', 'Atendimento de revenda', 'Cliente final'];
+  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello', 'Atendimento de revenda', 'Cliente final', 'Revenda trouxe o problema e o que já tentou', 'Como foi resolvido'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const date = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: process.env.APP_TZ || 'America/Sao_Paulo' }) : '');
   const label = (list, k) => (list.find((x) => x.key === k) || { label: k }).label;
@@ -637,6 +659,8 @@ app.get('/api/export.csv', wrap(async (req, res) => {
     created_at: date(r.created_at),
     closed_at: date(r.closed_at),
     is_revenda: Number(r.is_revenda) ? 'Sim' : 'Não',
+    revenda_info: r.revenda_info ? label(REVENDA_INFO, r.revenda_info) : '',
+    revenda_resolucao: r.revenda_resolucao ? label(REVENDA_RESOLUCAO, r.revenda_resolucao) : '',
   }));
   const csv = [header, ...data.map((r) => Object.values(r))].map((r) => r.map(esc).join(';')).join('\r\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -758,4 +782,7 @@ db.init().then(() => {
       .catch((e) => console.error('[logmein]', e.message));
   expire();
   setInterval(expire, 3600000);
+  // API do Rescue: sessões e desistências (últimos 2 dias; na primeira vez, histórico de 60 dias) a cada hora.
+  setTimeout(rescue.queue, 30000);
+  setInterval(rescue.queue, 3600000);
 });

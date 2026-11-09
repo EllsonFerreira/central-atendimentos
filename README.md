@@ -38,11 +38,28 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 
 - **Painel com dashboards**: além dos indicadores do topo, o administrador vê os gráficos já na tela inicial.
   Eles abrem sempre em **Hoje** (gráfico por hora) e o período pode ser trocado para 7 dias, 30 dias ou este mês.
-- **Relatórios**: período (hoje, 7/30 dias, mês atual/anterior ou personalizado), setor e técnico. Abertos ×
-  concluídos (remoto × visita técnica), em aberto agora, tempo médio/mediano de resolução, gráfico por dia/mês,
-  desempenho por técnico, tickets por técnico × status, categoria, canal, clientes, em aberto por status e por
-  tempo sem movimentação. Imprimir e CSV.
-- **Personalizar** (no Painel e nos Relatórios): cada administrador escolhe quais dashboards aparecem, em que
+- **Relatórios da gestão** (7 abas), com filtros de período, setor, técnico, módulo do sistema, canal e
+  atendimentos de revenda (**separados**, padrão, ou incluídos no suporte):
+  - **Visão geral**: tickets (comparados ao período anterior), clientes, sessões LogMeIn, espera média, sessão ativa
+    média, desistências e bugs.
+  - **Clientes**: quem mais entra no suporte, recorrentes (5+ tickets), novos, módulo mais frequente, bugs e horas de sessão.
+  - **Técnicos**: tickets, sessões, duração média da sessão, espera dos clientes e taxa de registro das sessões.
+  - **Horários de pico**: mapa de calor dia da semana × hora pela **hora em que o cliente entrou na fila**, com
+    **Total no período** ou **Média por dia**; sessões e espera média por hora; desistências por dia × hora.
+  - **Bugs (Qualidade/DEV)**: tickets que passaram por Encaminhado p/ Qualidade ou p/ Desenvolvimento — reportados,
+    resolvidos, em aberto (com dias na etapa), por módulo e por cliente.
+  - **Tempo de atendimento**: **espera na fila** e **sessão ativa** medidas separadamente (a espera infla a média),
+    média e mediana, faixas, duração por módulo e **desistências** (quantas, taxa e quanto esperaram antes de desistir).
+    O tempo "abertura → conclusão" do ticket não é usado: o ticket é registrado depois do atendimento.
+  - **Revendas**: ranking das revendas que **transferem trabalho** para o suporte (fizemos pela revenda × orientamos,
+    vieram sem informação, horas de sessão, bugs e módulos); clique numa revenda para ver os atendimentos e gerar o PDF dela.
+  - **Exportar CSV desta aba** e **Relatório em PDF (padrão ACS)** (impressão com logo e cabeçalho).
+- **API de relatórios do Rescue** (Configurações → LogMeIn Rescue): o administrador informa e-mail e senha do Rescue
+  uma vez (a senha **não é guardada**, só o código de acesso) e o ID do grupo de técnicos. A Central busca de hora em
+  hora as sessões (espera, duração) e as **sessões perdidas** (desistências); na primeira vez, os últimos 60 dias.
+  O Rescue libera um relatório por minuto, então o histórico leva alguns minutos. Sem a API, os relatórios usam os
+  envios automáticos das sessões (sem desistências).
+- **Personalizar** (no Painel): cada administrador escolhe quais dashboards aparecem, em que
   ordem, em que formato e com que largura (tela inteira ou meia tela; dois de meia tela seguidos ficam lado a lado);
   a escolha fica salva no usuário. "Restaurar padrão" volta ao conjunto original. No Painel, o padrão é
   "Abertos × concluídos" e "Em aberto — atualizados recentemente" lado a lado.
@@ -59,9 +76,12 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
 ### Atendimento de revenda e compartilhamento
 
 - Na abertura do ticket, **☑ Atendimento de revenda**: a revenda (cadastrada como cliente) é o cliente do ticket; o campo
-  **Cliente final atendido** é opcional. Administradores podem marcar/desmarcar depois nas propriedades.
+  **Cliente final atendido** é opcional. Com a caixa marcada aparecem duas perguntas **obrigatórias**:
+  **"A revenda trouxe o problema e o que já tentou?"** (Sim / Parcialmente / Não) e **"Como foi resolvido?"**
+  (Orientamos a revenda / Fizemos pela revenda) — base do ranking da aba Revendas. Administradores podem
+  marcar/desmarcar depois nas propriedades (remarcar pede as respostas; desmarcar limpa).
 - Aparece como etiqueta **Revenda** no ticket, nas listas (filtro **Somente revenda**), no card do Trello e no CSV
-  (colunas "Atendimento de revenda" e "Cliente final") — base para os relatórios por revenda.
+  (colunas "Atendimento de revenda", "Cliente final", "Revenda trouxe o problema e o que já tentou" e "Como foi resolvido").
 - **🔗 Compartilhar** (em **todos** os tickets — "com o cliente" ou "com a revenda"; agentes e administradores): gera um
   link de consulta, **somente leitura e sem login**
   (`/p/<código>`), com dados do ticket, descrição, registros (**sem notas internas**), mudanças de status e anexos/vídeos.
@@ -273,7 +293,9 @@ src/tickets.js     regras dos tickets, numeração e espelhamento no Trello
 src/trello.js      cliente da API do Trello (quadro, listas, cards, membros, anexos)
 src/clients.js     importação de clientes (planilha/API) e token de integração
 src/catalog.js     setores, canais, categorias e subcategorias (cadastros editáveis)
-src/reports.js     relatórios de acompanhamento
+src/reports.js     relatórios (widgets do Painel e relatórios da gestão em 7 abas)
+src/logmein.js     sessões do LogMeIn Rescue recebidas por URL (viram tickets pré-prontos)
+src/rescue.js      API de relatórios do Rescue (sessões, espera e desistências)
 src/auth.js        senhas (scrypt) e sessão por cookie assinado
 src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
 public/            interface (HTML/CSS/JS, sem framework)
