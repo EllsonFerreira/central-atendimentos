@@ -237,7 +237,9 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
   );
   for (const r of rescueRows) {
     if (facts.has(r.session_id)) continue;
-    facts.set(r.session_id, { id: r.session_id, entry: r.start_at, wait: r.waiting_sec, active: r.active_sec || r.work_sec || null, techId: r.tech_id, techName: r.tech_name, source: 'api' });
+    // "Work Time" do Rescue = worktime do envio automático (tempo de atendimento). "Active Time" é bem maior
+    // (conferido em produção: mediana 52 min × 6 min) e não mede o atendimento.
+    facts.set(r.session_id, { id: r.session_id, entry: r.start_at, wait: r.waiting_sec, active: r.work_sec || null, techId: r.tech_id, techName: r.tech_name, source: 'api' });
   }
   const lmiRows = await db.all(
     'SELECT session_id, tech_id, tech_name, user_id, raw, started_at, ended_at, status, discard_reason FROM logmein_sessions WHERE started_at BETWEEN ? AND ? ORDER BY id',
@@ -255,6 +257,8 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     if (ex) {
       // mesma sessão (transferência): a duração vem do envio de fim, que pode estar em outra linha
       if (ex.source === 'post' && r.ended_at && active && (!ex.active || active > ex.active)) ex.active = active;
+      // sessão também recebida pelo envio automático: vale o worktime dele (já conferido com o LogMeIn)
+      if (ex.source === 'api' && r.ended_at && num(f.worktime)) ex.active = num(f.worktime);
       continue;
     }
     const entry = new Date(new Date(r.started_at).getTime() - (waitSec || 0) * 1000).toISOString();
