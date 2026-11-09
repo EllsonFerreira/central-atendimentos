@@ -3215,7 +3215,7 @@ Content-Type: application/json
         <form id="rscForm" class="row" autocomplete="off">
           <div class="field"><label>E-mail do administrador no Rescue</label><input name="email" type="email" autocomplete="off" required></div>
           <div class="field"><label>Senha do Rescue</label><input name="pwd" type="password" autocomplete="new-password" required></div>
-          <div class="field"><label>ID do grupo de técnicos</label><input name="node" inputmode="numeric" pattern="\d+" value="15859053" required></div>
+          <div class="field"><label>ID do grupo de técnicos</label><input name="node" inputmode="numeric" pattern="[0-9]+" title="Só números" value="15859053" required></div>
           <div class="field"><label>&nbsp;</label><button class="btn">Conectar</button></div>
         </form>
         <div class="actions" id="rscActions" style="justify-content:flex-start;display:none"><button type="button" class="btn ghost" id="rscSync">Sincronizar agora</button><button type="button" class="btn ghost" id="rscNode">Trocar ID do grupo</button><button type="button" class="btn ghost danger" id="rscOff">Desconectar</button></div>
