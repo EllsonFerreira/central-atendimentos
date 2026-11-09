@@ -645,3 +645,9 @@ html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation:
   .insight, .insight.warn { background: #fff5f5; border-color: #f5c2c5; color: #1d1d1f; }
   .insight b { color: #c4040f; }
 }
+
+/* aviso de sessões do LogMeIn paradas (administradores) */
+.sys-alert { margin: 12px 24px 0; padding: 10px 14px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--warn-line); border-left: 4px solid var(--danger); font-size: 13px; line-height: 1.5; color: var(--text); }
+.sys-alert[hidden] { display: none; }
+.sys-alert a { font-weight: 600; }
+.lma-days { display: flex; flex-wrap: wrap; gap: 6px 16px; }

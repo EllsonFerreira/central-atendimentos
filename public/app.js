@@ -326,6 +326,19 @@ async function refreshCounts() {
   if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && !/^#\/logmein(\?|$)/.test(location.hash))
     toast(`Nova sessão do LogMeIn para registrar (${S.stats.logmein} em Sessões LogMeIn).`);
   S.lastLogmein = S.stats.logmein;
+  // Alerta para administradores: sessões do LogMeIn pararam de chegar no horário de atendimento.
+  const banner = $('#lmiBanner');
+  if (banner) {
+    const a = S.stats.lmiAlert;
+    banner.hidden = !a;
+    banner.innerHTML = a
+      ? `<b>Nenhuma sessão do LogMeIn chega desde ${esc(fmt(a.since))}.</b> ${
+          a.rescueCount
+            ? `O Rescue teve ${a.rescueCount} sessão(ões) nesse período e nenhuma chegou: as URLs de exportação provavelmente foram apagadas.`
+            : 'Confira se as URLs de exportação continuam cadastradas no grupo de técnicos do Rescue.'
+        } <a href="#/config">Ver configuração</a>`
+      : '';
+  }
 }
 
 // ---------- layout ----------
@@ -597,6 +610,7 @@ function renderShell() {
           <button type="button" class="icon-btn" id="themeToggle"></button>
           <a class="btn" href="#/novo">+ Novo ticket</a>
         </header>
+        <div id="lmiBanner" class="sys-alert no-print" role="alert" hidden></div>
         <section id="main"></section>
         <footer class="app-foot no-print"><span class="l">ACS · Automação Comercial e Sistemas</span><span class="slogan">Seja <em>ACS</em>ertivo!</span><span class="r">www.acssoft.com.br</span></footer>
       </div>
@@ -3207,6 +3221,23 @@ Content-Type: application/json
         <div class="actions" style="justify-content:flex-start"><button type="button" class="btn ghost" id="lmiRotate">Gerar novo código (invalida o endereço atual)</button></div>
         <details style="margin-top:12px"><summary><b>Últimos envios recebidos</b> <span id="lmiCount" class="muted small"></span></summary><div id="lmiRecent" class="small" style="margin-top:8px"></div></details>
         <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)">
+        <h3>Alerta de sessões paradas <span id="lmaBadge"></span></h3>
+        <p class="muted small">Se nenhuma sessão chegar no horário de atendimento pelo tempo definido, os administradores recebem um aviso no topo da
+          Central e um e-mail (uma vez por ocorrência). Quando uma sessão volta a chegar, o aviso some e vai um e-mail de "normalizado".</p>
+        <div id="lmaStatus" class="small" style="margin-bottom:10px"></div>
+        <form id="lmaForm">
+          <label class="check"><input type="checkbox" name="enabled" value="1"> Alerta ligado</label>
+          <div class="row" style="margin-top:8px">
+            <div class="field"><label>Sem sessões por (horas)</label><input name="hours" type="number" min="0.5" max="24" step="0.5" required></div>
+            <div class="field"><label>Das</label><input name="start" type="time" required></div>
+            <div class="field"><label>Até</label><input name="end" type="time" required></div>
+          </div>
+          <div class="field"><label>Dias de atendimento</label><div class="lma-days">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
+            .map((d, i) => `<label class="check"><input type="checkbox" name="day" value="${i}"> ${d}</label>`)
+            .join('')}</div></div>
+          <div class="actions" style="justify-content:flex-start"><button class="btn">Salvar alerta</button></div>
+        </form>
+        <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)">
         <h3>API de relatórios do Rescue <span id="rscBadge"></span></h3>
         <p class="muted small">Traz para os <a href="#/relatorios?tab=tempo">Relatórios</a> o tempo de espera, a duração das sessões e as <b>desistências</b> (clientes que saíram da fila sem atendimento).
           Atualiza de hora em hora; na primeira vez busca os últimos 60 dias (o Rescue libera um relatório por minuto, então o histórico leva alguns minutos).
@@ -3221,6 +3252,42 @@ Content-Type: application/json
         <div class="actions" id="rscActions" style="justify-content:flex-start;display:none"><button type="button" class="btn ghost" id="rscSync">Sincronizar agora</button><button type="button" class="btn ghost" id="rscNode">Trocar ID do grupo</button><button type="button" class="btn ghost danger" id="rscOff">Desconectar</button></div>
       </div>
     </div>`;
+
+  // Alerta de sessões do LogMeIn paradas
+  const lmaForm = $('#lmaForm');
+  const fillLma = (a) => {
+    lmaForm.enabled.checked = a.config.enabled;
+    lmaForm.hours.value = a.config.hours;
+    lmaForm.start.value = a.config.start;
+    lmaForm.end.value = a.config.end;
+    $$('input[name=day]', lmaForm).forEach((c) => (c.checked = a.config.days.includes(Number(c.value))));
+    $('#lmaBadge').innerHTML = !a.config.enabled
+      ? '<span class="badge" style="--c:#64748b">desligado</span>'
+      : a.active
+        ? '<span class="badge" style="--c:#dc2626">em alerta</span>'
+        : '<span class="badge" style="--c:#16a34a">ligado</span>';
+    $('#lmaStatus').innerHTML = `Horário: <b>${esc(a.schedule)}</b> · última sessão recebida: <b>${a.lastReceived ? esc(fmt(a.lastReceived)) : 'nenhuma'}</b>${
+      a.active ? ` · <span class="trello-err" style="display:inline">sem sessões desde ${esc(fmt(a.since))}</span>` : ''
+    }`;
+  };
+  api('GET', '/api/settings/lmi-alert').then(fillLma).catch(() => {});
+  lmaForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = {
+      enabled: lmaForm.enabled.checked,
+      hours: Number(lmaForm.hours.value),
+      start: lmaForm.start.value,
+      end: lmaForm.end.value,
+      days: $$('input[name=day]:checked', lmaForm).map((c) => Number(c.value)),
+    };
+    try {
+      fillLma(await busy($('button', lmaForm), () => api('PUT', '/api/settings/lmi-alert', body)));
+      toast('Alerta salvo.');
+      refreshCounts();
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   // API de relatórios do Rescue (desistências e histórico das sessões)
   const loadRescue = () =>
