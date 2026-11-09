@@ -59,6 +59,11 @@ e espelhamento automático de cada ticket em um card do Trello (plano gratuito).
   hora as sessões (espera, duração) e as **sessões perdidas** (desistências); na primeira vez, os últimos 60 dias.
   O Rescue libera um relatório por minuto, então o histórico leva alguns minutos. Sem a API, os relatórios usam os
   envios automáticos das sessões (sem desistências).
+- **Alerta de sessões paradas** (Configurações → LogMeIn Rescue): se nenhuma sessão do LogMeIn chegar por **2 horas**
+  no horário de atendimento (padrão: **segunda a sábado, 6h às 23h**, horário de Brasília), os administradores veem um
+  aviso no topo da Central e recebem um e-mail (uma vez por ocorrência). Quando uma sessão volta a chegar, o aviso some e
+  vai um e-mail de "normalizado". Com a API do Rescue conectada, o aviso diz quantas sessões o Rescue teve que não
+  chegaram (sinal de URL de exportação apagada). Tempo, dias e horário são ajustáveis; o alerta pode ser desligado.
 - **Personalizar** (no Painel): cada administrador escolhe quais dashboards aparecem, em que
   ordem, em que formato e com que largura (tela inteira ou meia tela; dois de meia tela seguidos ficam lado a lado);
   a escolha fica salva no usuário. "Restaurar padrão" volta ao conjunto original. No Painel, o padrão é
@@ -296,6 +301,7 @@ src/catalog.js     setores, canais, categorias e subcategorias (cadastros editá
 src/reports.js     relatórios (widgets do Painel e relatórios da gestão em 7 abas)
 src/logmein.js     sessões do LogMeIn Rescue recebidas por URL (viram tickets pré-prontos)
 src/rescue.js      API de relatórios do Rescue (sessões, espera e desistências)
+src/lmialert.js    alerta de sessões do LogMeIn paradas no horário de atendimento
 src/auth.js        senhas (scrypt) e sessão por cookie assinado
 src/constants.js   status ↔ listas do Trello, prioridades, categorias, canais
 public/            interface (HTML/CSS/JS, sem framework)

@@ -16,6 +16,7 @@ const mailer = require('./src/mailer');
 const shares = require('./src/shares');
 const logmein = require('./src/logmein');
 const rescue = require('./src/rescue');
+const lmialert = require('./src/lmialert');
 const { STATUSES, PRIORITIES, CLOSED_SQL, REVENDA_INFO, REVENDA_RESOLUCAO } = require('./src/constants');
 
 const app = express();
@@ -178,6 +179,7 @@ app.post(
       return res.status(404).type('text').send('Not found');
     }
     await logmein.receive(req.body);
+    lmialert.received().catch((e) => console.error('[logmein alerta]', e.message));
     res.type('text').send('OK');
   })
 );
@@ -458,6 +460,7 @@ app.get('/api/tickets/stats', wrap(async (req, res) => {
     unassigned: unassigned.n,
     today: today.n,
     logmein: await logmein.pendingCount(req.user),
+    ...(req.user.role === 'admin' ? { lmiAlert: await lmialert.status().then((a) => (a.active ? { since: a.since, rescueCount: a.rescueCount } : null)).catch(() => null) } : {}),
   });
 }));
 
@@ -489,6 +492,12 @@ app.put('/api/settings/rescue/node', requireAdmin, wrap(async (req, res) => res.
 app.post('/api/settings/rescue/sync', requireAdmin, wrap(async (req, res) => {
   rescue.queue();
   res.json({ ok: true });
+}));
+// Alerta de sessões do LogMeIn paradas (horário de atendimento, tempo sem sessões).
+app.get('/api/settings/lmi-alert', requireAdmin, wrap(async (req, res) => res.json(await lmialert.status())));
+app.put('/api/settings/lmi-alert', requireAdmin, wrap(async (req, res) => {
+  await lmialert.saveConfig(req.body || {});
+  res.json(await lmialert.status());
 }));
 app.delete('/api/settings/rescue', requireAdmin, wrap(async (req, res) => res.json(await rescue.disconnect())));
 
@@ -783,6 +792,10 @@ db.init().then(() => {
   expire();
   setInterval(expire, 3600000);
   // API do Rescue: sessões e desistências (últimos 2 dias; na primeira vez, histórico de 60 dias) a cada hora.
+  // Sessões do LogMeIn paradas no horário de atendimento: confere a cada 10 minutos.
+  const lmiCheck = () => lmialert.check().catch((e) => console.error('[logmein alerta]', e.message));
+  setTimeout(lmiCheck, 60000);
+  setInterval(lmiCheck, 600000);
   setTimeout(rescue.queue, 30000);
   setInterval(rescue.queue, 3600000);
 });
