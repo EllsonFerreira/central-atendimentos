@@ -75,6 +75,14 @@ const opts = (items, selected, empty) =>
   items.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(selected ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const statusOpts = (sel, empty) => opts(S.meta.statuses.map((s) => [s.key, s.label]), sel, empty);
 const prioOpts = (sel, empty) => opts(S.meta.priorities.map((p) => [p.key, p.label]), sel, empty);
+// Atendimento de revenda: duas perguntas obrigatórias, exibidas só quando a caixa "Atendimento de revenda" está marcada.
+const REV_INFO_Q = 'A revenda trouxe o problema e o que já tentou?';
+const REV_RESO_Q = 'Como foi resolvido?';
+const revList = (k) => (S.meta && S.meta[k]) || [];
+const revLabel = (k, v) => (revList(k).find((x) => x.key === v) || { label: v || '—' }).label;
+const revendaQuestions = (t = {}) => `<div class="rev-questions">
+    <div class="field"><label>${REV_INFO_Q} *</label><select name="revenda_info">${opts(revList('revendaInfo').map((x) => [x.key, x.label]), t.revenda_info || '', 'Selecione…')}</select></div>
+    <div class="field"><label>${REV_RESO_Q} *</label><select name="revenda_resolucao">${opts(revList('revendaResolucao').map((x) => [x.key, x.label]), t.revenda_resolucao || '', 'Selecione…')}</select></div></div>`;
 const formData = (form) => Object.fromEntries(new FormData(form));
 
 // ---------- setores e cadastros ----------
@@ -983,7 +991,7 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
           <div id="clientInfo" class="client-info muted small"></div></div>
         <div class="field revenda-box">
           <label class="check"><input type="checkbox" name="is_revenda" value="1"> <b>Atendimento de revenda</b> <span class="muted small">(selecione a revenda no campo Cliente)</span></label>
-          <div id="endClientBox" hidden style="margin-top:8px"><label>Cliente final atendido <span class="muted">(opcional)</span></label>
+          <div id="endClientBox" hidden style="margin-top:8px">${revendaQuestions()}<label>Cliente final atendido <span class="muted">(opcional)</span></label>
             <input name="end_client" maxlength="200" placeholder="Nome ou CNPJ do cliente da revenda, se for o caso"></div></div>
         <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn) <span id="sessionReq">*</span></label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
         <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
@@ -1047,8 +1055,11 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
   form.channel.addEventListener('change', syncSession);
   syncSession();
   form.is_revenda.onchange = () => {
-    $('#endClientBox').hidden = !form.is_revenda.checked;
-    if (!form.is_revenda.checked) form.end_client.value = '';
+    const on = form.is_revenda.checked;
+    $('#endClientBox').hidden = !on;
+    form.revenda_info.required = on;
+    form.revenda_resolucao.required = on;
+    if (!on) form.end_client.value = form.revenda_info.value = form.revenda_resolucao.value = '';
   };
   const showClient = (c) => {
     $('#clientInfo').innerHTML = c
@@ -1365,6 +1376,8 @@ function agentProps(t) {
       ${row('Categoria', esc([t.category, t.subcategory].filter(Boolean).join(' › ') || '—'))}
       ${row('Responsável', esc(t.assignee_name || 'Sem responsável'))}
       ${Number(t.is_revenda) ? row('Revenda', `Sim${t.end_client ? ` · cliente final ${esc(t.end_client)}` : ''}`) : ''}
+      ${Number(t.is_revenda) ? row('Trouxe o problema e o que já tentou?', esc(t.revenda_info ? revLabel('revendaInfo', t.revenda_info) : 'não informado')) : ''}
+      ${Number(t.is_revenda) ? row('Como foi resolvido', esc(t.revenda_resolucao ? revLabel('revendaResolucao', t.revenda_resolucao) : 'não informado')) : ''}
     </dl>
     <div class="muted small" style="margin-top:10px">Você pode editar a descrição (✎ Editar), registrar o atendimento e incluir anexos.
       Status, responsável e os demais campos são alterados pela gestão.</div>
@@ -1447,7 +1460,8 @@ async function pageTicket(main, number) {
           <div class="row"><div class="field"><label>Status</label><select name="status">${statusOpts(t.status)}</select></div>
             <div class="field"><label>Prioridade</label><select name="priority">${prioOpts(t.priority)}</select></div></div>
           <div class="field"><label class="check"><input type="checkbox" name="is_revenda" value="1" ${Number(t.is_revenda) ? 'checked' : ''}> Atendimento de revenda</label>
-            <input name="end_client" maxlength="200" value="${esc(t.end_client || '')}" placeholder="Cliente final (opcional)" style="margin-top:6px" ${Number(t.is_revenda) ? '' : 'hidden'}></div>
+            <div id="propRevenda" ${Number(t.is_revenda) ? '' : 'hidden'} style="margin-top:6px">${revendaQuestions(t)}
+            <input name="end_client" maxlength="200" value="${esc(t.end_client || '')}" placeholder="Cliente final (opcional)"></div></div>
           <div class="field"><label>Categoria</label><select name="category">${categoryOpts(t.sector_id, t.category)}</select></div>
           <div class="field"><label>Subcategoria</label><select name="subcategory"></select></div>
           ${
@@ -1533,9 +1547,14 @@ async function pageTicket(main, number) {
       cats.sectorChanged();
       propForm.assignee_id.innerHTML = userOpts(propForm.assignee_id.value, 'Sem responsável', propSector());
     };
-  propForm.is_revenda.onchange = () => {
-    propForm.end_client.hidden = !propForm.is_revenda.checked;
+  const syncPropRevenda = () => {
+    const on = propForm.is_revenda.checked;
+    $('#propRevenda').hidden = !on;
+    propForm.revenda_info.required = on;
+    propForm.revenda_resolucao.required = on;
   };
+  propForm.is_revenda.onchange = syncPropRevenda;
+  syncPropRevenda();
   const shareBtn = $('#shareBtn');
   if (shareBtn) shareBtn.onclick = () => shareDialog(t, reload);
   propForm.onsubmit = async (e) => {
@@ -2299,20 +2318,103 @@ function customizeWidgets(page, prefs, after) {
   };
 }
 
+// ---------- relatórios da gestão (7 abas) ----------
+// Números do suporte sem os atendimentos de revenda (filtro "Atendimentos de revenda": separar/incluir).
+// Tempo real de atendimento vem do LogMeIn: espera na fila e duração da sessão ativa ficam separadas,
+// porque a espera infla a média; desistências vêm da API de relatórios do Rescue.
+const REP_TABS = [
+  ['visao', 'Visão geral'],
+  ['clientes', 'Clientes'],
+  ['tecnicos', 'Técnicos'],
+  ['pico', 'Horários de pico'],
+  ['bugs', 'Bugs (Qualidade/DEV)'],
+  ['tempo', 'Tempo de atendimento'],
+  ['revendas', 'Revendas'],
+];
+const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const nf = (v, d = 0) => (v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const pctTxt = (v, d = 0) => (v == null ? '—' : `${nf(v * 100, d)}%`);
+// segundos → "45 s", "12 min", "1 h 05 min"
+function fmtDur(sec) {
+  if (sec == null || Number.isNaN(sec)) return '—';
+  sec = Math.round(sec);
+  if (sec < 60) return `${sec} s`;
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+const fmtHrs = (h) => (h == null ? '—' : `${nf(h, h < 10 ? 1 : 0)} h`);
+const kpiBox = (label, value, sub = '', cls = '') => `<div class="card kpi ${cls}"><div class="l">${label}</div><div class="n">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+const insight = (html) => `<div class="insight"><span class="ic">i</span><div>${html}</div></div>`;
+const repCard = (title, body, wide, note) => `<div class="card pad rep-card${wide ? ' rep-wide' : ''}"><h2>${title}</h2>${body}${note ? `<div class="note">${note}</div>` : ''}</div>`;
+const tableHtml = (head, rows, empty = 'Sem dados no período.') =>
+  rows.length
+    ? `<div class="table-wrap tbl-scroll"><table class="table compact-rep"><thead><tr>${head.map(([h, num]) => `<th${num ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r) => `<tr${r.attrs || ''}>${r.cells.map((c, i) => `<td${head[i][1] ? ' class="num"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : noData(empty);
+// mapa de calor dia da semana × hora (um tom só; intensidade = quantidade)
+function heatView(grid, { perDay, weekdayCount, unit = 'sessões' }) {
+  const val = (d, h) => (perDay ? (weekdayCount[d] ? grid[d][h] / weekdayCount[d] : 0) : grid[d][h]);
+  const max = Math.max(0.0001, ...grid.flatMap((row, d) => row.map((_, h) => val(d, h))));
+  const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => grid.some((row, d) => val(d, h) > 0) || (h >= 7 && h <= 19));
+  if (!grid.some((row) => row.some((n) => n))) return noData();
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return `<div class="table-wrap"><table class="hm"><thead><tr><th></th>${hours.map((h) => `<th>${h}h</th>`).join('')}</tr></thead><tbody>
+    ${order
+      .map(
+        (d) => `<tr><th>${WEEKDAYS[d]}</th>${hours
+          .map((h) => {
+            const v = val(d, h);
+            const p = v ? Math.round(10 + 80 * (v / max)) : 0;
+            const txt = v ? (perDay ? nf(v, v < 10 ? 1 : 0) : v) : '';
+            return `<td style="${p ? `background:color-mix(in srgb, var(--brand) ${p}%, var(--soft))${p > 50 ? ';color:#fff' : ''}` : 'background:var(--soft)'}" title="${WEEKDAYS[d]} ${h}h: ${txt || 0} ${unit}${perDay ? ' por dia' : ''}">${txt}</td>`;
+          })
+          .join('')}</tr>`
+      )
+      .join('')}</tbody></table></div>`;
+}
+// colunas por hora (0–23h), com rótulo opcional por valor
+const hourCols = (values, label = '') =>
+  colsView(values.map((n, h) => ({ name: `${h}h`, n: n || 0 })).filter((r, h) => r.n || (h >= 7 && h <= 19)), 'Sem dados no período.', label);
+function csvDownload(name, head, rows) {
+  const esc2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [head, ...rows].map((r) => r.map(esc2).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const durMin = (s) => (s == null ? '' : (s / 60).toFixed(1).replace('.', ','));
+const dec = (v, d = 1) => (v == null ? '' : Number(v).toFixed(d).replace('.', ','));
+
 async function pageReports(main, params) {
   setNav('relatorios');
   if (!isAdmin()) return (main.innerHTML = '<div class="empty">Apenas administradores.</div>');
   const preset = params.get('p') || (params.get('from') ? 'custom' : '30d');
   const [from, to] = preset === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : periodRange(preset);
-  const assignee = params.get('assignee') || '';
-  const q = withSector(new URLSearchParams({ from, to, ...(assignee ? { assignee } : {}) }));
-  const [r, prefs] = await Promise.all([api('GET', '/api/reports?' + q), loadWidgetPrefs('relatorios')]);
-  const t = r.totals;
+  const tab = REP_TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'visao';
+  const f = { assignee: params.get('assignee') || '', module: params.get('module') || '', channel: params.get('channel') || '', revenda: params.get('revenda') === 'incluir' ? 'incluir' : 'separar' };
+  const q = withSector(new URLSearchParams({ from, to, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }));
+  const r = await api('GET', '/api/reports/gestao?' + q);
   const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
-  const periodLabel = preset === 'custom' ? `${fmtDay(from)} a ${fmtDay(to)}` : PERIOD_TEXT[preset];
+  const periodLabel = `${fmtDay(from)}/${from.slice(0, 4)} a ${fmtDay(to)}/${to.slice(0, 4)}`;
+  const modules = [...new Set((viewSector() ? categoriesOf(viewSector()) : S.catalog.categories).map((c) => c.name))].sort((a, b) => a.localeCompare(b));
+  const filterTxt = [
+    sectorLabel,
+    f.assignee && (S.users.find((u) => String(u.id) === f.assignee) || {}).name,
+    f.module && `módulo ${f.module}`,
+    f.channel && `canal ${f.channel}`,
+    f.revenda === 'incluir' ? 'revenda incluída no suporte' : 'revenda separada',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   main.innerHTML = `
-    <div class="head"><h1>Relatórios <span class="muted small">· ${esc(sectorLabel)}</span></h1>
-      <div class="actions no-print"><button class="btn ghost" id="customize">Personalizar</button><a class="btn ghost" href="/api/export.csv?${q}">Exportar tickets do período (CSV)</a><button class="btn ghost" id="repPrint">Imprimir</button></div></div>
+    <div class="print-head print-only"><img src="/logo-acs.png" alt="ACS"><div><h1>Relatório de atendimentos — ${esc(REP_TABS.find(([k]) => k === tab)[1])}</h1>
+      <div class="bar"></div><div class="muted small">Período ${periodLabel} · ${esc(filterTxt)} · gerado em ${fmt(new Date().toISOString())}</div></div></div>
+    <div class="head no-print"><h1>Relatórios <span class="muted small">· gestão do suporte · ${esc(sectorLabel)}</span></h1>
+      <div class="actions"><button class="btn ghost" id="repCsv">Exportar CSV desta aba</button><button class="btn ghost" id="repPdf">📄 Relatório em PDF (padrão ACS)</button>
+        <a class="btn ghost" href="/api/export.csv?${withSector(new URLSearchParams({ from, to }))}">Tickets do período (CSV)</a></div></div>
     <form class="card pad rep-filters no-print" id="repForm">
       <div class="field"><label>Período</label><select name="p">${opts(
         [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês'], ['mes_ant', 'Mês passado'], ['custom', 'Personalizado']],
@@ -2320,44 +2422,406 @@ async function pageReports(main, params) {
       )}</select></div>
       <div class="field"><label>De</label><input type="date" name="from" value="${from}"></div>
       <div class="field"><label>Até</label><input type="date" name="to" value="${to}"></div>
-      <div class="field"><label>Técnico</label><select name="assignee"><option value="">Todos</option><option value="none" ${assignee === 'none' ? 'selected' : ''}>Sem responsável</option>${opts(
-        sectorUsers(viewSector()).map((u) => [u.id, u.name]),
-        assignee
-      )}</select></div>
+      <div class="field"><label>Técnico</label><select name="assignee"><option value="">Todos</option>${opts(sectorUsers(viewSector()).map((u) => [u.id, u.name]), f.assignee)}</select></div>
+      <div class="field"><label>Módulo do sistema</label><select name="module"><option value="">Todos</option>${opts(modules.map((n) => [n, n]), f.module)}</select></div>
+      <div class="field"><label>Canal</label><select name="channel"><option value="">Todos</option>${opts(S.catalog.channels.map((c) => [c.name, c.name]), f.channel)}</select></div>
+      <div class="field"><label>Atendimentos de revenda</label><select name="revenda">${opts([['separar', 'Separados (aba Revendas)'], ['incluir', 'Incluir no suporte']], f.revenda)}</select></div>
       <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Atualizar</button></div>
     </form>
-    <p class="muted small print-only">Período: ${fmtDay(from)}/${from.slice(0, 4)} a ${fmtDay(to)}/${to.slice(0, 4)} · ${esc(sectorLabel)}</p>
-    <div class="kpis">
-      <div class="card kpi"><div class="l">Abertos no período</div><div class="n">${t.opened}</div></div>
-      <div class="card kpi"><div class="l">Concluídos no período</div><div class="n">${t.closed}</div>
-        <div class="muted small">${t.closedRemote} remotos · ${t.closedVisit} visitas técnicas</div></div>
-      <a class="card kpi" href="#/tickets?p=todos&open=1" style="color:inherit"><div class="l">Em aberto agora</div><div class="n">${t.openNow}</div></a>
-      <div class="card kpi"><div class="l">Tempo médio de resolução</div><div class="n">${fmtHours(t.avgHours)}</div>
-        <div class="muted small">mediana ${fmtHours(t.medianHours)}</div></div>
-    </div>
-    <div class="rep-grid" id="widgets"></div>
-    <p class="muted small no-print">"Em aberto" e "tempo sem movimentação" mostram a situação atual (não dependem do período). Clique numa faixa de tempo para ir ao encerramento em lote.</p>`;
+    <div class="rtabs no-print" role="tablist">${REP_TABS.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}${k === 'bugs' && r.bugs.qa + r.bugs.dev ? `<span class="n">${r.bugs.qa + r.bugs.dev}</span>` : ''}${k === 'revendas' && r.revendas.tickets ? `<span class="n">${r.revendas.tickets}</span>` : ''}</button>`).join('')}</div>
+    <div id="repTab"></div>`;
 
-  const ctx = { period: periodLabel, page: 'relatorios', views: prefs.views, sizes: prefs.sizes };
-  renderWidgets($('#widgets'), prefs.widgets, r, ctx);
-  $('#customize').onclick = () => customizeWidgets('relatorios', { widgets: prefs.widgets, views: ctx.views, sizes: ctx.sizes }, () => route());
   const form = $('#repForm');
-  const syncDates = () => {
+  form.p.onchange = () => {
     const range = periodRange(form.p.value);
     if (range) [form.from.value, form.to.value] = range;
   };
-  form.p.onchange = syncDates;
   form.from.onchange = form.to.onchange = () => (form.p.value = 'custom');
-  form.onsubmit = (e) => {
-    e.preventDefault();
+  const go = (overrides = {}) => {
     const p = new URLSearchParams();
     if (form.p.value === 'custom') p.set('from', form.from.value), p.set('to', form.to.value);
     else p.set('p', form.p.value);
-    if (form.assignee.value) p.set('assignee', form.assignee.value);
+    for (const k of ['assignee', 'module', 'channel']) if (form[k].value) p.set(k, form[k].value);
+    if (form.revenda.value === 'incluir') p.set('revenda', 'incluir');
+    p.set('tab', overrides.tab || tab);
     location.hash = '#/relatorios?' + p;
   };
-  $('#repPrint').onclick = () => window.print();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    go();
+  };
+  $$('.rtabs button').forEach((b) => (b.onclick = () => go({ tab: b.dataset.tab })));
+  $('#repPdf').onclick = () => window.print();
+
+  const ctx = { r, from, to, periodLabel, heatMode: localStorage.getItem('ca_heat_mode') === 'dia' ? 'dia' : 'total' };
+  const view = REP_VIEWS[tab];
+  const paint = () => {
+    $('#repTab').innerHTML = view.html(ctx);
+    bindTips($('#repTab'));
+    if (view.bind) view.bind(ctx, paint);
+  };
+  paint();
+  $('#repCsv').onclick = () => {
+    const [head, rows] = view.csv(ctx);
+    csvDownload(`relatorio-${tab}-${from}-a-${to}.csv`, head, rows);
+  };
 }
+
+const sourceNote = (r) =>
+  `Sessões do LogMeIn${r.apiOn ? ' (API de relatórios do Rescue + envios automáticos)' : ' (envios automáticos)'}${r.dataSince ? `, disponíveis desde ${fmt(r.apiSince && r.apiSince < r.dataSince ? r.apiSince : r.dataSince).slice(0, 10)}` : ''}.`;
+const apiOffNote = (r) =>
+  r.apiOn
+    ? ''
+    : `<div class="insight warn"><span class="ic">!</span><div><b>Desistências indisponíveis:</b> conecte a API de relatórios do Rescue em <a href="#/config">Configurações</a> → LogMeIn Rescue para ver os clientes que desistiram da fila.</div></div>`;
+
+const REP_VIEWS = {
+  // ---------------- visão geral ----------------
+  visao: {
+    html: ({ r }) => {
+      const o = r.overview;
+      const diff = o.ticketsPrev ? (o.tickets - o.ticketsPrev) / o.ticketsPrev : null;
+      return `<div class="kpis">
+        ${kpiBox('Tickets abertos', nf(o.tickets), diff == null ? 'sem período anterior' : `<span class="${diff > 0 ? 'down' : 'up'}">${diff > 0 ? '▲' : '▼'} ${pctTxt(Math.abs(diff))}</span> vs. período anterior (${nf(o.ticketsPrev)})`)}
+        ${kpiBox('Clientes atendidos', nf(o.clients), `${nf(o.recurring)} recorrentes (5+ tickets)`)}
+        ${kpiBox('Sessões LogMeIn', nf(o.sessions), `taxa de registro ${pctTxt(o.registrationRate)}`)}
+        ${kpiBox('Espera média na fila', fmtDur(o.waitAvg), `mediana ${fmtDur(o.waitMedian)}`)}
+        ${kpiBox('Sessão ativa (média)', fmtDur(o.activeAvg), `mediana ${fmtDur(o.activeMedian)} · sem a espera`)}
+        ${kpiBox('Desistências na fila', r.apiOn ? nf(o.missed) : '—', r.apiOn ? `${pctTxt(o.abandonRate, 1)} dos clientes que entraram` : 'conecte a API do Rescue')}
+        ${kpiBox('Bugs reportados', nf(o.bugsReported), `abertos: ${o.bugsQa} em Qualidade · ${o.bugsDev} em DEV`)}
+      </div>
+      ${apiOffNote(r)}
+      <div class="rep-grid">
+        ${repCard('Tickets por módulo do sistema', barsView(o.byModule))}
+        ${repCard('Clientes que mais abriram tickets', barsView(o.byClient))}
+      </div>
+      <div class="note">${sourceNote(r)} ${r.revenda === 'separar' ? 'Atendimentos de revenda ficam fora destes números (aba Revendas).' : 'Atendimentos de revenda incluídos.'}</div>`;
+    },
+    csv: ({ r }) => {
+      const o = r.overview;
+      return [
+        ['Indicador', 'Valor'],
+        [
+          ['Tickets abertos', o.tickets],
+          ['Tickets no período anterior', o.ticketsPrev],
+          ['Clientes atendidos', o.clients],
+          ['Clientes recorrentes (5+)', o.recurring],
+          ['Sessões LogMeIn', o.sessions],
+          ['Espera média (min)', durMin(o.waitAvg)],
+          ['Espera mediana (min)', durMin(o.waitMedian)],
+          ['Sessão ativa média (min)', durMin(o.activeAvg)],
+          ['Sessão ativa mediana (min)', durMin(o.activeMedian)],
+          ['Desistências', r.apiOn ? o.missed : ''],
+          ['Taxa de desistência (%)', o.abandonRate == null ? '' : dec(o.abandonRate * 100)],
+          ['Bugs reportados', o.bugsReported],
+          ['Bugs em Qualidade', o.bugsQa],
+          ['Bugs em Desenvolvimento', o.bugsDev],
+          ['Taxa de registro das sessões (%)', o.registrationRate == null ? '' : dec(o.registrationRate * 100)],
+          ...o.byModule.map((m) => [`Módulo: ${m.name}`, m.n]),
+        ],
+      ];
+    },
+  },
+
+  // ---------------- clientes ----------------
+  clientes: {
+    html: ({ r }) => {
+      const c = r.clients;
+      const top3 = c.list.slice(0, 3);
+      return `<div class="kpis">
+        ${kpiBox('Clientes atendidos', nf(c.total))}
+        ${kpiBox('Recorrentes (5+ tickets)', nf(c.recurring), c.total ? `${pctTxt(c.recurring / c.total)} dos clientes` : '')}
+        ${kpiBox('Novos no período', nf(c.newClients), 'primeiro ticket da história')}
+        ${kpiBox('Tickets por cliente', nf(c.avg, 1), 'média')}
+      </div>
+      ${top3.length ? insight(`Os 3 clientes que mais entraram no suporte somam <b>${nf(top3.reduce((a, x) => a + x.n, 0))}</b> tickets: ${top3.map((x) => `<b>${esc(x.name)}</b> (${x.n})`).join(', ')}.`) : ''}
+      ${repCard(
+        'Clientes que mais entram no suporte',
+        tableHtml(
+          [['Cliente'], ['Tickets', 1], ['Módulo mais frequente'], ['Bugs', 1], ['Sessões', 1], ['Horas de sessão', 1], ['Último ticket']],
+          c.list.map((x) => ({
+            cells: [esc(x.name) + (x.n >= 5 ? ' <span class="pill warn">recorrente</span>' : ''), x.n, esc(x.module), x.bugs || '<span class="muted">0</span>', x.sessions, fmtHrs(x.activeHours), fmt(x.last).slice(0, 10)],
+          }))
+        ),
+        true,
+        `Mostra até 50 clientes. Sessões e horas: sessões do LogMeIn ligadas aos tickets pelo ID da sessão.`
+      )}`;
+    },
+    csv: ({ r }) => [
+      ['Cliente', 'Tickets', 'Módulo mais frequente', 'Bugs', 'Sessões', 'Horas de sessão', 'Último ticket'],
+      r.clients.list.map((x) => [x.name, x.n, x.module, x.bugs, x.sessions, dec(x.activeHours), fmt(x.last)]),
+    ],
+  },
+
+  // ---------------- técnicos ----------------
+  tecnicos: {
+    html: ({ r }) => `${repCard(
+      'Quem mais atende',
+      tableHtml(
+        [['Técnico'], ['Tickets', 1], ['Sessões LogMeIn', 1], ['Sessão ativa (média)', 1], ['Espera dos clientes (média)', 1], ['Sessões recebidas', 1], ['Registradas', 1], ['Pendentes', 1], ['Descartadas auto.', 1], ['Taxa de registro', 1]],
+        r.techs.map((t) => ({
+          cells: [
+            `<b>${esc(t.name)}</b>`,
+            t.tickets,
+            t.sessions,
+            fmtDur(t.activeAvg),
+            fmtDur(t.waitAvg),
+            t.drafts,
+            t.registered,
+            t.pending ? `<span class="pill warn">${t.pending}</span>` : '0',
+            t.autoDiscarded ? `<span class="pill bad">${t.autoDiscarded}</span>` : '0',
+            t.registrationRate == null ? '—' : `<span class="pill ${t.registrationRate >= 0.9 ? 'ok' : t.registrationRate >= 0.7 ? 'warn' : 'bad'}">${pctTxt(t.registrationRate)}</span>`,
+          ],
+        }))
+      ),
+      true,
+      'Tickets: abertos no período com o técnico como responsável. Sessões: atendimentos no LogMeIn (técnico ligado pelo ID do LogMeIn em Usuários). Taxa de registro: sessões recebidas que viraram ticket.'
+    )}
+    <div class="rep-grid">${repCard('Tickets por técnico', barsView(r.techs.filter((t) => t.tickets).map((t) => ({ name: t.name, n: t.tickets }))))}
+      ${repCard('Sessões LogMeIn por técnico', barsView(r.techs.filter((t) => t.sessions).map((t) => ({ name: t.name, n: t.sessions }))))}</div>`,
+    csv: ({ r }) => [
+      ['Técnico', 'Tickets', 'Sessões LogMeIn', 'Sessão ativa média (min)', 'Espera média dos clientes (min)', 'Sessões recebidas', 'Registradas', 'Pendentes', 'Descartadas automaticamente', 'Taxa de registro (%)'],
+      r.techs.map((t) => [t.name, t.tickets, t.sessions, durMin(t.activeAvg), durMin(t.waitAvg), t.drafts, t.registered, t.pending, t.autoDiscarded, t.registrationRate == null ? '' : dec(t.registrationRate * 100)]),
+    ],
+  },
+
+  // ---------------- horários de pico ----------------
+  pico: {
+    html: ({ r, heatMode }) => {
+      const p = r.peak;
+      const perDay = heatMode === 'dia';
+      const total = p.byHour.reduce((a, b) => a + b, 0);
+      const peakHour = total ? p.byHour.indexOf(Math.max(...p.byHour)) : null;
+      const dayTotals = p.heat.map((row) => row.reduce((a, b) => a + b, 0));
+      const peakDay = total ? dayTotals.indexOf(Math.max(...dayTotals)) : null;
+      const worstWait = p.waitByHour.reduce((best, v, h) => (v != null && (best == null || v > p.waitByHour[best]) ? h : best), null);
+      return `${
+        total
+          ? insight(`Maior volume às <b>${peakHour}h</b> e na <b>${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][peakDay]}</b>.${worstWait != null ? ` Maior espera média na fila: <b>${fmtDur(p.waitByHour[worstWait])}</b> para quem entra às <b>${worstWait}h</b>.` : ''}`)
+          : ''
+      }
+      <div class="card pad rep-card"><div class="chart-head"><h2>Sessões por dia da semana × hora</h2>
+        <div class="seg" id="heatMode"><button type="button" data-m="total" class="${perDay ? '' : 'on'}">Total no período</button><button type="button" data-m="dia" class="${perDay ? 'on' : ''}">Média por dia</button></div></div>
+        ${heatView(p.heat, { perDay, weekdayCount: p.weekdayCount })}
+        <div class="note">Hora em que o cliente <b>entrou na fila</b> do LogMeIn (horário de Brasília), no período ${r.from.split('-').reverse().join('/')} a ${r.to.split('-').reverse().join('/')}. "Média por dia" divide pelo número de vezes que cada dia da semana aparece no período.</div></div>
+      <div class="rep-grid">
+        ${repCard('Sessões por hora de entrada na fila', hourCols(p.byHour, 'Sessões por hora'))}
+        ${repCard('Espera média na fila por hora (min)', hourCols(p.waitByHour.map((v) => (v == null ? 0 : Math.round(v / 60))), 'Espera por hora'))}
+      </div>
+      ${r.apiOn ? `<div class="card pad rep-card"><h2>Desistências por dia da semana × hora</h2>${heatView(p.missedHeat, { perDay, weekdayCount: p.weekdayCount, unit: 'desistências' })}</div>` : apiOffNote(r)}`;
+    },
+    bind: (ctx, paint) =>
+      $$('#heatMode button').forEach(
+        (b) =>
+          (b.onclick = () => {
+            ctx.heatMode = b.dataset.m;
+            try {
+              localStorage.setItem('ca_heat_mode', b.dataset.m);
+            } catch {}
+            paint();
+          })
+      ),
+    csv: ({ r }) => {
+      const rows = [];
+      for (let d = 0; d < 7; d++)
+        for (let h = 0; h < 24; h++)
+          if (r.peak.heat[d][h] || r.peak.missedHeat[d][h])
+            rows.push([WEEKDAYS[d], `${h}h`, r.peak.heat[d][h], r.peak.weekdayCount[d] ? dec(r.peak.heat[d][h] / r.peak.weekdayCount[d], 2) : '', r.apiOn ? r.peak.missedHeat[d][h] : '', durMin(r.peak.waitByHour[h])]);
+      return [['Dia da semana', 'Hora', 'Sessões no período', 'Média por dia', 'Desistências', 'Espera média nessa hora (min)'], rows];
+    },
+  },
+
+  // ---------------- bugs ----------------
+  bugs: {
+    html: ({ r }) => {
+      const b = r.bugs;
+      return `<div class="kpis">
+        ${kpiBox('Bugs reportados', nf(b.reported), 'enviados para Qualidade/DEV no período')}
+        ${kpiBox('Resolvidos', nf(b.resolved), 'concluídos no período')}
+        ${kpiBox('Em Qualidade agora', nf(b.qa))}
+        ${kpiBox('Em Desenvolvimento agora', nf(b.dev))}
+        ${kpiBox('Tempo médio até resolver', b.avgDaysToResolve == null ? '—' : `${nf(b.avgDaysToResolve, 1)} dias`, 'do envio à conclusão')}
+      </div>
+      <div class="rep-grid">
+        ${repCard('Bugs por módulo do sistema', barsView(b.byModule))}
+        ${repCard('Clientes com mais bugs', barsView(b.byClient))}
+        ${repCard(
+          'Reportados × resolvidos por semana',
+          tableHtml([['Semana (início)'], ['Reportados', 1], ['Resolvidos', 1]], b.weekly.map((w) => ({ cells: [w.week.split('-').reverse().join('/'), w.reported, w.resolved] }))),
+          true
+        )}
+        ${repCard(
+          'Em aberto em Qualidade / Desenvolvimento',
+          tableHtml(
+            [['Ticket'], ['Título'], ['Cliente'], ['Módulo'], ['Etapa'], ['Dias na etapa', 1]],
+            b.open.map((x) => ({
+              cells: [`<a href="#/ticket/${x.number}">#${x.number}</a>`, esc(x.title), esc(x.client), esc(x.module || '—'), badge(x.stage), `<span class="pill ${x.days > 30 ? 'bad' : x.days > 10 ? 'warn' : 'ok'}">${nf(x.days)}</span>`],
+            })),
+            'Nenhum bug em aberto.'
+          ),
+          true
+        )}
+      </div>
+      <div class="note">Bug = ticket que passou pelo status Encaminhado p/ Qualidade ou p/ Desenvolvimento (pelo histórico do ticket ou criado já nesses status).</div>`;
+    },
+    csv: ({ r }) => [
+      ['Ticket', 'Título', 'Cliente', 'Módulo', 'Etapa', 'Dias na etapa'],
+      r.bugs.open.map((x) => [x.number, x.title, x.client, x.module, x.stageLabel, dec(x.days)]),
+    ],
+  },
+
+  // ---------------- tempo de atendimento ----------------
+  tempo: {
+    html: ({ r }) => {
+      const t = r.time;
+      const msg = [];
+      if (t.waitOver15 != null) msg.push(`<b>${pctTxt(t.waitOver15)}</b> dos clientes esperaram mais de 15 min na fila (mais de 30 min: <b>${pctTxt(t.waitOver30)}</b>).`);
+      if (r.apiOn) msg.push(`<b>${nf(t.missed)}</b> cliente(s) desistiram antes de serem atendidos${t.abandonRate != null ? ` (<b>${pctTxt(t.abandonRate, 1)}</b> de quem entrou na fila)` : ''}${t.missedWaitAvg != null ? `, depois de esperar em média <b>${fmtDur(t.missedWaitAvg)}</b>` : ''}.`);
+      return `${msg.length ? insight(msg.join(' ')) : ''}${apiOffNote(r)}
+      <h3 class="rep-sub">Espera na fila <span class="muted small">(do cliente entrar até o técnico assumir)</span></h3>
+      <div class="kpis">
+        ${kpiBox('Espera média', fmtDur(t.waitAvg))}
+        ${kpiBox('Espera mediana', fmtDur(t.waitMedian), 'metade esperou menos que isso')}
+        ${kpiBox('Maior espera', fmtDur(t.waitMax))}
+        ${kpiBox('Esperaram + de 15 min', pctTxt(t.waitOver15), `mais de 30 min: ${pctTxt(t.waitOver30)}`)}
+      </div>
+      <h3 class="rep-sub">Sessão ativa <span class="muted small">(do técnico assumir até encerrar — sem a espera)</span></h3>
+      <div class="kpis">
+        ${kpiBox('Duração média da sessão', fmtDur(t.activeAvg), 'média das sessões ativas', 'kpi-main')}
+        ${kpiBox('Mediana', fmtDur(t.activeMedian))}
+        ${kpiBox('Sessões medidas', nf(t.sessions))}
+      </div>
+      <h3 class="rep-sub">Desistências <span class="muted small">(cliente saiu da fila sem ser atendido)</span></h3>
+      <div class="kpis">
+        ${kpiBox('Desistências', r.apiOn ? nf(t.missed) : '—')}
+        ${kpiBox('Taxa de desistência', r.apiOn ? pctTxt(t.abandonRate, 1) : '—', 'desistências ÷ (desistências + atendidos)')}
+        ${kpiBox('Espera até desistir', r.apiOn ? fmtDur(t.missedWaitAvg) : '—', r.apiOn ? `mediana ${fmtDur(t.missedWaitMedian)}` : '')}
+      </div>
+      <div class="rep-grid">
+        ${repCard('Faixas de espera na fila', barsView(t.waitBands))}
+        ${repCard('Faixas de duração da sessão ativa', barsView(t.activeBands))}
+        ${r.apiOn ? repCard('Desistências por hora', hourCols(t.missedByHour, 'Desistências por hora')) : ''}
+        ${r.apiOn ? repCard('Desistências por dia da semana', barsView([1, 2, 3, 4, 5, 6, 0].map((d) => ({ name: WEEKDAYS[d], n: t.missedByWeekday[d] })))) : ''}
+        ${repCard(
+          'Duração média da sessão por módulo',
+          tableHtml([['Módulo'], ['Sessões', 1], ['Duração média', 1]], t.byModule.map((m) => ({ cells: [esc(m.name), m.n, fmtDur(m.avg)] }))),
+          true,
+          'Sessões ligadas a tickets pelo ID da sessão.'
+        )}
+      </div>
+      <div class="note">${sourceNote(r)} A espera e a sessão ativa são medidas separadamente: somar as duas inflaria a média de atendimento. O tempo "abertura → conclusão" do ticket não é usado porque o ticket é registrado depois do atendimento.</div>`;
+    },
+    csv: ({ r }) => {
+      const t = r.time;
+      return [
+        ['Indicador', 'Valor'],
+        [
+          ['Sessões medidas', t.sessions],
+          ['Espera média (min)', durMin(t.waitAvg)],
+          ['Espera mediana (min)', durMin(t.waitMedian)],
+          ['Maior espera (min)', durMin(t.waitMax)],
+          ['% espera > 15 min', t.waitOver15 == null ? '' : dec(t.waitOver15 * 100)],
+          ['% espera > 30 min', t.waitOver30 == null ? '' : dec(t.waitOver30 * 100)],
+          ['Sessão ativa média (min)', durMin(t.activeAvg)],
+          ['Sessão ativa mediana (min)', durMin(t.activeMedian)],
+          ['Desistências', r.apiOn ? t.missed : ''],
+          ['Taxa de desistência (%)', t.abandonRate == null ? '' : dec(t.abandonRate * 100)],
+          ['Espera média até desistir (min)', durMin(t.missedWaitAvg)],
+          ...t.waitBands.map((b) => [`Espera ${b.name}`, b.n]),
+          ...t.activeBands.map((b) => [`Sessão ${b.name}`, b.n]),
+          ...t.byModule.map((m) => [`Sessão média (min) · ${m.name}`, durMin(m.avg)]),
+        ],
+      ];
+    },
+  },
+
+  // ---------------- revendas ----------------
+  revendas: {
+    html: ({ r, revSel }) => {
+      const v = r.revendas;
+      const top = v.list[0];
+      const sel = revSel != null ? v.list[revSel] : null;
+      return `<div class="kpis">
+        ${kpiBox('Atendimentos de revenda', nf(v.tickets), `${nf(v.revendas)} revenda(s)`)}
+        ${kpiBox('Fizemos pela revenda', nf(v.fizemos), v.answered ? `${pctTxt(v.fizemos / v.answered)} dos respondidos` : '')}
+        ${kpiBox('Vieram sem informação', nf(v.semInfo), 'não trouxeram o problema nem o que tentaram')}
+        ${kpiBox('Horas de sessão', fmtHrs(v.hours), 'tempo do suporte em sessões de revenda')}
+        ${kpiBox('Bugs vindos de revenda', nf(v.bugs))}
+      </div>
+      ${top && top.fizemos ? insight(`<b>${esc(top.name)}</b> é a revenda que mais transfere trabalho: fizemos por ela <b>${top.fizemos}</b> de ${top.n} atendimento(s)${top.hours ? `, somando <b>${fmtHrs(top.hours)}</b> de sessão` : ''}.`) : ''}
+      ${v.tickets > v.answered ? `<div class="insight warn"><span class="ic">!</span><div><b>${v.tickets - v.answered}</b> atendimento(s) de revenda sem as respostas das perguntas (tickets anteriores às perguntas ou não respondidos).</div></div>` : ''}
+      ${repCard(
+        'Revendas que transferem trabalho para o suporte',
+        tableHtml(
+          [['Revenda'], ['Atend.', 1], ['Fizemos', 1], ['Orientamos', 1], ['Sem info', 1], ['Parcial', 1], ['Com info', 1], ['Horas de sessão', 1], ['Bugs', 1], ['Módulos']],
+          v.list.map((x, i) => ({
+            attrs: ` class="rev-row${revSel === i ? ' on' : ''}" data-rev="${i}" title="Ver os atendimentos desta revenda"`,
+            cells: [
+              `<b>${esc(x.name)}</b>`,
+              x.n,
+              x.fizemos ? `<span class="pill bad">${x.fizemos}</span>` : '0',
+              x.orientamos ? `<span class="pill ok">${x.orientamos}</span>` : '0',
+              x.semInfo ? `<span class="pill warn">${x.semInfo}</span>` : '0',
+              x.parcial,
+              x.comInfo,
+              fmtHrs(x.hours),
+              x.bugs,
+              `<span class="small">${esc(x.modules.slice(0, 3).map((m) => m.name).join(', '))}</span>`,
+            ],
+          })),
+          'Nenhum atendimento de revenda no período.'
+        ),
+        true,
+        'Ordenado por "Fizemos pela revenda". Clique numa revenda para ver os atendimentos e gerar o PDF dela.'
+      )}
+      ${
+        sel
+          ? `<div class="card pad rep-card" id="revDetail"><div class="chart-head"><h2>${esc(sel.name)} — atendimentos no período</h2>
+            <button class="btn ghost sm no-print" id="revPdf">📄 PDF desta revenda</button></div>
+            <div class="kpis">${kpiBox('Atendimentos', sel.n)}${kpiBox('Fizemos pela revenda', sel.fizemos)}${kpiBox('Orientamos', sel.orientamos)}${kpiBox('Sem informação', sel.semInfo)}${kpiBox('Horas de sessão', fmtHrs(sel.hours))}</div>
+            ${tableHtml(
+              [['Ticket'], ['Data'], ['Título'], ['Módulo'], ['Trouxe o problema e o que tentou?'], ['Como foi resolvido'], ['Sessão', 1]],
+              sel.tickets.map((t) => ({
+                cells: [`<a href="#/ticket/${t.number}">#${t.number}</a>`, fmt(t.created_at).slice(0, 10), esc(t.title), esc(t.module || '—'), esc(t.info ? revLabel('revendaInfo', t.info) : '—'), esc(t.reso ? revLabel('revendaResolucao', t.reso) : '—'), t.minutes ? `${nf(t.minutes)} min` : '—'],
+              }))
+            )}</div>`
+          : ''
+      }
+      <div class="rep-grid">${repCard('Módulos mais pedidos pelas revendas', barsView(v.modules))}</div>
+      <div class="note">Perguntas feitas no ticket quando "Atendimento de revenda" é marcado: "${REV_INFO_Q}" e "${REV_RESO_Q}". O cliente final não é obrigatório.</div>`;
+    },
+    bind: (ctx, paint) => {
+      $$('.rev-row').forEach(
+        (tr) =>
+          (tr.onclick = (e) => {
+            if (e.target.closest('a')) return;
+            ctx.revSel = ctx.revSel === Number(tr.dataset.rev) ? null : Number(tr.dataset.rev);
+            paint();
+            if (ctx.revSel != null) $('#revDetail').scrollIntoView({ behavior: motionOn() ? 'smooth' : 'auto', block: 'start' });
+          })
+      );
+      const pdf = $('#revPdf');
+      if (pdf)
+        pdf.onclick = () => {
+          const sel = ctx.r.revendas.list[ctx.revSel];
+          const h1 = $('.print-head h1');
+          const old = h1.textContent;
+          h1.textContent = `Atendimentos da revenda ${sel.name}`;
+          document.body.classList.add('print-one');
+          const done = () => {
+            document.body.classList.remove('print-one');
+            h1.textContent = old;
+            window.removeEventListener('afterprint', done);
+          };
+          window.addEventListener('afterprint', done);
+          window.print();
+        };
+    },
+    csv: ({ r }) => [
+      ['Revenda', 'Atendimentos', 'Fizemos pela revenda', 'Orientamos a revenda', 'Sem informação', 'Parcialmente', 'Com informação', 'Horas de sessão', 'Bugs', 'Módulos'],
+      r.revendas.list.map((x) => [x.name, x.n, x.fizemos, x.orientamos, x.semInfo, x.parcial, x.comInfo, dec(x.hours), x.bugs, x.modules.map((m) => `${m.name} (${m.n})`).join(', ')]),
+    ],
+  },
+};
 
 // ---------- encerramento em lote (administração) ----------
 const BULK_DEFAULT = ['em_analise', 'pendente', 'aguardando_externo'];
@@ -2742,8 +3206,83 @@ Content-Type: application/json
           <div style="display:flex;gap:6px"><input id="lmiUrl" readonly class="mono" style="font-size:12px" value="Carregando…"><button type="button" class="btn" id="lmiCopy">Copiar</button></div></div>
         <div class="actions" style="justify-content:flex-start"><button type="button" class="btn ghost" id="lmiRotate">Gerar novo código (invalida o endereço atual)</button></div>
         <details style="margin-top:12px"><summary><b>Últimos envios recebidos</b> <span id="lmiCount" class="muted small"></span></summary><div id="lmiRecent" class="small" style="margin-top:8px"></div></details>
+        <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)">
+        <h3>API de relatórios do Rescue <span id="rscBadge"></span></h3>
+        <p class="muted small">Traz para os <a href="#/relatorios?tab=tempo">Relatórios</a> o tempo de espera, a duração das sessões e as <b>desistências</b> (clientes que saíram da fila sem atendimento).
+          Atualiza de hora em hora; na primeira vez busca os últimos 60 dias (o Rescue libera um relatório por minuto, então o histórico leva alguns minutos).
+          A senha é usada só para gerar o código de acesso e <b>não é guardada</b>.</p>
+        <div id="rscStatus" class="small" style="margin-bottom:10px"></div>
+        <form id="rscForm" class="row" autocomplete="off">
+          <div class="field"><label>E-mail do administrador no Rescue</label><input name="email" type="email" autocomplete="off" required></div>
+          <div class="field"><label>Senha do Rescue</label><input name="pwd" type="password" autocomplete="new-password" required></div>
+          <div class="field"><label>ID do grupo de técnicos</label><input name="node" inputmode="numeric" pattern="\d+" value="15859053" required></div>
+          <div class="field"><label>&nbsp;</label><button class="btn">Conectar</button></div>
+        </form>
+        <div class="actions" id="rscActions" style="justify-content:flex-start;display:none"><button type="button" class="btn ghost" id="rscSync">Sincronizar agora</button><button type="button" class="btn ghost" id="rscNode">Trocar ID do grupo</button><button type="button" class="btn ghost danger" id="rscOff">Desconectar</button></div>
       </div>
     </div>`;
+
+  // API de relatórios do Rescue (desistências e histórico das sessões)
+  const loadRescue = () =>
+    api('GET', '/api/settings/rescue')
+      .then((c) => {
+        $('#rscBadge').innerHTML = c.connected ? '<span class="badge" style="--c:#16a34a">conectada</span>' : c.lastError ? '<span class="badge" style="--c:#dc2626">desconectada</span>' : '';
+        $('#rscForm').style.display = c.connected ? 'none' : '';
+        $('#rscActions').style.display = c.connected ? '' : 'none';
+        $('#rscStatus').innerHTML = c.connected
+          ? `Conta <b>${esc(c.email || '—')}</b> · grupo <b class="mono">${esc(c.node || '—')}</b> · ${c.rows} registro(s) importado(s)
+             · ${c.running ? '<b>sincronizando…</b>' : c.lastSync ? `última sincronização ${esc(fmt(c.lastSync))}` : 'aguardando a primeira sincronização'}${c.backfillPending ? ' · buscando o histórico de 60 dias' : ''}
+             ${c.lastError ? `<div class="trello-err">Último erro: ${esc(c.lastError)}</div>` : ''}`
+          : c.lastError
+            ? `<div class="trello-err">${esc(c.lastError)}</div>`
+            : '<span class="muted">Não conectada.</span>';
+        if (c.running) setTimeout(() => location.hash.startsWith('#/config') && loadRescue(), 15000);
+      })
+      .catch(() => {});
+  loadRescue();
+  $('#rscForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await busy($('button', f), () => api('POST', '/api/settings/rescue', { email: f.email.value, pwd: f.pwd.value, node: f.node.value }));
+      f.pwd.value = '';
+      toast('API do Rescue conectada. Os dados chegam em alguns minutos.');
+      loadRescue();
+    } catch (err) {
+      f.pwd.value = '';
+      fail(err);
+    }
+  };
+  $('#rscSync').onclick = async (e) => {
+    try {
+      await busy(e.target, () => api('POST', '/api/settings/rescue/sync'));
+      toast('Sincronização iniciada.');
+      setTimeout(loadRescue, 1500);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  $('#rscNode').onclick = async () => {
+    const node = prompt('ID do grupo de técnicos no Rescue (só números):');
+    if (!node) return;
+    try {
+      await api('PUT', '/api/settings/rescue/node', { node });
+      toast('ID do grupo atualizado.');
+      loadRescue();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  $('#rscOff').onclick = async (e) => {
+    if (!confirm('Desconectar a API do Rescue? Os dados já importados continuam nos relatórios.')) return;
+    try {
+      await busy(e.target, () => api('DELETE', '/api/settings/rescue'));
+      toast('API do Rescue desconectada.');
+      loadRescue();
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   // LogMeIn Rescue
   const loadLogmein = () =>
