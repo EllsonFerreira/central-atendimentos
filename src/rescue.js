@@ -136,7 +136,8 @@ async function fetchReport(area, fromMs, toMs) {
   };
   await set('setOutput', { output: 'TEXT' });
   await set('setDelimiter', { delimiter: '|' });
-  await set('setReportType', { reporttype: 'LISTALL' });
+  // O guia cita "reporttype", mas o Rescue responde INVALIDPARAM_REPORTTYPE e o exemplo do próprio guia usa "type".
+  await set('setReportType', { type: 'LISTALL', reporttype: 'LISTALL' });
   await set('setTimeZone', { timezone: '0' });
   await set('setReportArea', { area: String(AREAS[area]) });
   await set('setReportDate_v2', { bdate: fmtDate(fromMs), edate: fmtDate(toMs) });
