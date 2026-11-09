@@ -1,6 +1,6 @@
 /* ---------- identidade ACS: temas claro (padrão) e escuro ----------
    Vermelho #E30613, preto #1d1d1f, grafite #333136, cinzas #6B6B70 / #F6F6F7 / #E6E6E8, fonte Poppins.
-   Escuro vale quando o usuário escolhe (data-theme="dark") ou, no modo automático, quando o sistema está escuro. */
+   Escuro (grafite ACS, sem preto puro) vale quando o usuário escolhe (data-theme="dark") ou, no modo automático, quando o sistema está escuro. */
 :root {
   color-scheme: light;
   --brand: #E30613;
@@ -63,40 +63,40 @@
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
-    --nav: #0e0e10; --nav-2: #26262a; --nav-text: #b9b9bf;
+    --nav: #1d1d1f; --nav-2: #333136; --nav-text: #c9c9ce;
     --primary: #E30613; --primary-2: #f0212d; --link: #ff6b73;
-    --bg: #121214; --card: #1c1c1f; --text: #ececee; --muted: #a1a1a8; --line: #2e2e33;
-    --internal: #3b3217; --internal-line: #7c6420; --danger: #ff5a5f;
-    --input-bg: #121214; --input-border: #44444a; --label: #d4d4d8;
-    --hover: #26262a; --soft: #222226; --row-hover: #2a1f21; --hairline: #2a2a2e;
-    --accent-soft: #3a1518; --accent-line: #6e1d23; --accent-ink: #ffd3d6;
-    --chip-bg: #3a1518; --chip-ink: #ffc7cb; --tag-bg: #2e2e33; --tag-ink: #e4e4e7;
+    --bg: #26252a; --card: #302f35; --text: #f0f0f2; --muted: #a9a9af; --line: #403f46;
+    --internal: #3d3519; --internal-line: #7c6420; --danger: #ff5a5f;
+    --input-bg: #2a292e; --input-border: #525158; --label: #dcdce0;
+    --hover: #3a3940; --soft: #2c2b31; --row-hover: #3b2d31; --hairline: #38373d;
+    --accent-soft: #45232a; --accent-line: #7a2c33; --accent-ink: #ffd3d6;
+    --chip-bg: #45232a; --chip-ink: #ffc9cd; --tag-bg: #3d3c43; --tag-ink: #e8e8eb;
     --tag-int-bg: #5c4a12; --tag-int-ink: #fde68a;
-    --ok-soft: #14301f; --ok-line: #22603a; --warn-soft: #3b3217; --warn-line: #7c6420;
-    --tip-bg: #ececee; --tip-ink: #1d1d1f;
-    --th-bg: #2c2c30; --th-ink: #ececee; --zebra: #202023;
+    --ok-soft: #14301f; --ok-line: #22603a; --warn-soft: #3d3519; --warn-line: #7c6420;
+    --tip-bg: #f0f0f2; --tip-ink: #1d1d1f;
+    --th-bg: #3d3c43; --th-ink: #f0f0f2; --zebra: #2c2b31;
     --badge-ink: 55%; --badge-bg: 20%; --badge-line: 45%;
-    --shadow: rgba(0, 0, 0, .4);
-    --series-1: #bdbdc3; --series-2: #ff4d58; --grid: #2e2e33; --axis: #9a9aa0; --baseline: #4a4a50; --crosshair: #6b6b70;
+    --shadow: rgba(0, 0, 0, .28);
+    --series-1: #c4c4ca; --series-2: #ff4d58; --grid: #403f46; --axis: #9a9aa0; --baseline: #57565d; --crosshair: #6b6b70;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --nav: #0e0e10; --nav-2: #26262a; --nav-text: #b9b9bf;
+  --nav: #1d1d1f; --nav-2: #333136; --nav-text: #c9c9ce;
   --primary: #E30613; --primary-2: #f0212d; --link: #ff6b73;
-  --bg: #121214; --card: #1c1c1f; --text: #ececee; --muted: #a1a1a8; --line: #2e2e33;
-  --internal: #3b3217; --internal-line: #7c6420; --danger: #ff5a5f;
-  --input-bg: #121214; --input-border: #44444a; --label: #d4d4d8;
-  --hover: #26262a; --soft: #222226; --row-hover: #2a1f21; --hairline: #2a2a2e;
-  --accent-soft: #3a1518; --accent-line: #6e1d23; --accent-ink: #ffd3d6;
-  --chip-bg: #3a1518; --chip-ink: #ffc7cb; --tag-bg: #2e2e33; --tag-ink: #e4e4e7;
+  --bg: #26252a; --card: #302f35; --text: #f0f0f2; --muted: #a9a9af; --line: #403f46;
+  --internal: #3d3519; --internal-line: #7c6420; --danger: #ff5a5f;
+  --input-bg: #2a292e; --input-border: #525158; --label: #dcdce0;
+  --hover: #3a3940; --soft: #2c2b31; --row-hover: #3b2d31; --hairline: #38373d;
+  --accent-soft: #45232a; --accent-line: #7a2c33; --accent-ink: #ffd3d6;
+  --chip-bg: #45232a; --chip-ink: #ffc9cd; --tag-bg: #3d3c43; --tag-ink: #e8e8eb;
   --tag-int-bg: #5c4a12; --tag-int-ink: #fde68a;
-  --ok-soft: #14301f; --ok-line: #22603a; --warn-soft: #3b3217; --warn-line: #7c6420;
-  --tip-bg: #ececee; --tip-ink: #1d1d1f;
-  --th-bg: #2c2c30; --th-ink: #ececee; --zebra: #202023;
+  --ok-soft: #14301f; --ok-line: #22603a; --warn-soft: #3d3519; --warn-line: #7c6420;
+  --tip-bg: #f0f0f2; --tip-ink: #1d1d1f;
+  --th-bg: #3d3c43; --th-ink: #f0f0f2; --zebra: #2c2b31;
   --badge-ink: 55%; --badge-bg: 20%; --badge-line: 45%;
-  --shadow: rgba(0, 0, 0, .4);
-  --series-1: #bdbdc3; --series-2: #ff4d58; --grid: #2e2e33; --axis: #9a9aa0; --baseline: #4a4a50; --crosshair: #6b6b70;
+  --shadow: rgba(0, 0, 0, .28);
+  --series-1: #c4c4ca; --series-2: #ff4d58; --grid: #403f46; --axis: #9a9aa0; --baseline: #57565d; --crosshair: #6b6b70;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); }
