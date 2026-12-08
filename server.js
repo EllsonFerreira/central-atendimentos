@@ -16,6 +16,7 @@ const mailer = require('./src/mailer');
 const shares = require('./src/shares');
 const logmein = require('./src/logmein');
 const rescue = require('./src/rescue');
+const conectdesk = require('./src/conectdesk');
 const lmialert = require('./src/lmialert');
 const { STATUSES, PRIORITIES, CLOSED_SQL, REVENDA_INFO, REVENDA_RESOLUCAO } = require('./src/constants');
 
@@ -274,7 +275,7 @@ app.put('/api/sectors/:id', requireAdmin, wrap(async (req, res) => {
 
 // ---------- usuários ----------
 app.get('/api/users', wrap(async (req, res) => {
-  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id, teams, logmein_tech_id FROM users ORDER BY name'));
+  res.json(await db.all('SELECT id, name, username, email, role, trello_username, active, sector_id, teams, logmein_tech_id, conectdesk_name FROM users ORDER BY name'));
 }));
 
 // ID do técnico no LogMeIn Rescue: único por pessoa (é por ele que a sessão chega ao técnico certo).
@@ -284,6 +285,9 @@ async function cleanLogmeinId(v, exceptId = 0) {
   if (await db.one('SELECT id FROM users WHERE logmein_tech_id = ? AND id <> ?', [id, exceptId])) throw fail(400, `O ID do LogMeIn ${id} já está em outro cadastro da equipe.`);
   return id;
 }
+
+// Nome do técnico no ConectDesk (a API identifica o técnico só pelo nome); vazio = usa o nome do cadastro.
+const cleanCdName = (v) => String(v || '').trim().slice(0, 120) || null;
 
 // Equipes que recebem por e-mail os tickets encaminhados (Qualidade / Desenvolvimento).
 const TEAM_KEYS = ['qualidade', 'desenvolvimento'];
@@ -307,9 +311,10 @@ app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   if (trello_username) await validateTrelloUser(trello_username);
   const logmeinId = await cleanLogmeinId(req.body.logmein_tech_id);
   await db.all(
-    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, teams, logmein_tech_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, cleanTeams(req.body.teams), logmeinId, now()]
+    'INSERT INTO users (name, username, email, password_hash, role, trello_username, sector_id, teams, logmein_tech_id, conectdesk_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [name.trim(), username, email.trim().toLowerCase(), auth.hashPassword(password), role === 'admin' ? 'admin' : 'agente', cleanTrello(trello_username), sid, cleanTeams(req.body.teams), logmeinId, cleanCdName(req.body.conectdesk_name), now()]
   );
+  conectdesk.clearUserCache();
   res.json({ ok: true });
 }));
 
@@ -343,6 +348,8 @@ app.put('/api/users/:id', wrap(async (req, res) => {
   if (req.user.role === 'admin' && req.body.teams !== undefined) await db.all('UPDATE users SET teams = ? WHERE id = ?', [cleanTeams(req.body.teams), id]);
   if (req.user.role === 'admin' && req.body.logmein_tech_id !== undefined)
     await db.all('UPDATE users SET logmein_tech_id = ? WHERE id = ?', [await cleanLogmeinId(req.body.logmein_tech_id, id), id]);
+  if (req.user.role === 'admin' && req.body.conectdesk_name !== undefined) await db.all('UPDATE users SET conectdesk_name = ? WHERE id = ?', [cleanCdName(req.body.conectdesk_name), id]);
+  conectdesk.clearUserCache();
   if (password) {
     if (password.length < 8) throw fail(400, 'Senha deve ter no mínimo 8 caracteres.');
     await db.all('UPDATE users SET password_hash = ? WHERE id = ?', [auth.hashPassword(password), id]);
@@ -426,13 +433,20 @@ app.get('/api/tickets', wrap(async (req, res) => {
   if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) where.push('t.created_at >= ?') && params.push(new Date(`${from}T00:00:00-03:00`).toISOString());
   if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) where.push('t.created_at <= ?') && params.push(new Date(`${to}T23:59:59.999-03:00`).toISOString());
   if (q) {
-    where.push('(t.number LIKE ? OR LOWER(t.title) LIKE ? OR LOWER(c.nome_fantasia) LIKE ? OR LOWER(t.requester_name) LIKE ? OR LOWER(t.session_id) LIKE ?)');
-    const like = `%${String(q).toLowerCase()}%`;
-    params.push(like, like, like, like, like);
+    const like = `%${String(q).trim().toLowerCase()}%`;
+    const conds = ['t.number LIKE ?', 'LOWER(t.title) LIKE ?', 'LOWER(c.nome_fantasia) LIKE ?', 'LOWER(c.razao_social) LIKE ?', 'LOWER(t.requester_name) LIKE ?', 'LOWER(t.session_id) LIKE ?'];
+    params.push(like, like, like, like, like, like);
+    // CNPJ: com ou sem pontuação (04.352.416/0001-20 ou 04352416000120), também parcial.
+    const digits = String(q).replace(/\D/g, '');
+    if (digits.length >= 5 && /^[\d.\/\-\s]+$/.test(String(q).trim())) {
+      conds.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(c.cnpj, ''), '.', ''), '/', ''), '-', ''), ' ', '') LIKE ?");
+      params.push(`%${digits}%`);
+    }
+    where.push(`(${conds.join(' OR ')})`);
   }
   const rows = await db.all(
     `SELECT t.id, t.number, t.title, t.status, t.priority, t.category, t.subcategory, t.created_at, t.updated_at, t.trello_card_url,
-            t.sector_id, t.is_revenda, t.end_client, c.nome_fantasia, a.name AS assignee_name
+            t.sector_id, t.is_revenda, t.end_client, c.nome_fantasia, c.cnpj, a.name AS assignee_name
        FROM tickets t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY t.updated_at DESC LIMIT 500`,
@@ -477,8 +491,19 @@ app.get('/api/reports', requireAdmin, wrap(async (req, res) => {
 }));
 // Relatórios da gestão (7 abas). revenda=separar (padrão) deixa os atendimentos de revenda fora dos números do suporte.
 app.get('/api/reports/gestao', requireAdmin, wrap(async (req, res) => {
-  const { from, to, assignee, module, channel, revenda } = req.query;
-  res.json(await reports.gestao({ from, to, assignee, module, channel, revenda: revenda === 'incluir' ? 'incluir' : 'separar', sector: sectorScope(req) }));
+  const { from, to, assignee, module, channel, revenda, origem } = req.query;
+  res.json(
+    await reports.gestao({
+      from,
+      to,
+      assignee,
+      module,
+      channel,
+      revenda: revenda === 'incluir' ? 'incluir' : 'separar',
+      origem: ['logmein', 'conectdesk'].includes(origem) ? origem : '',
+      sector: sectorScope(req),
+    })
+  );
 }));
 
 // ---------- API de relatórios do LogMeIn Rescue (desistências e histórico das sessões) ----------
@@ -500,6 +525,16 @@ app.put('/api/settings/lmi-alert', requireAdmin, wrap(async (req, res) => {
   res.json(await lmialert.status());
 }));
 app.delete('/api/settings/rescue', requireAdmin, wrap(async (req, res) => res.json(await rescue.disconnect())));
+
+// ---------- ConectDesk (API de integração, somente leitura) ----------
+// A chave é colada pelo administrador, testada e guardada no banco; nunca volta para a tela.
+app.get('/api/settings/conectdesk', requireAdmin, wrap(async (req, res) => res.json(await conectdesk.config())));
+app.post('/api/settings/conectdesk', requireAdmin, wrap(async (req, res) => res.json(await conectdesk.connect(req.body && req.body.key, req.body && req.body.base))));
+app.post('/api/settings/conectdesk/sync', requireAdmin, wrap(async (req, res) => {
+  conectdesk.queue();
+  res.json({ ok: true });
+}));
+app.delete('/api/settings/conectdesk', requireAdmin, wrap(async (req, res) => res.json(await conectdesk.disconnect())));
 
 // Dashboards escolhidos por usuário (Painel e Relatórios): lista ordenada de ids de widgets,
 // o formato de cada um (ex.: { serie: 'linhas' }) e a largura (ex.: { serie: 'half' }).
@@ -657,7 +692,7 @@ app.get('/api/export.csv', wrap(async (req, res) => {
       ${exportWhere.length ? 'WHERE ' + exportWhere.join(' AND ') : ''} ORDER BY t.number`,
     exportParams
   );
-  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello', 'Atendimento de revenda', 'Cliente final', 'Revenda trouxe o problema e o que já tentou', 'Como foi resolvido'];
+  const header = ['Ticket', 'Setor', 'Cliente', 'Título', 'Status', 'Prioridade', 'Categoria', 'Subcategoria', 'Canal', 'ID sessão (LogMeIn/ConectDesk)', 'Solicitante', 'Responsável', 'Aberto em', 'Concluído em', 'Card Trello', 'Atendimento de revenda', 'Cliente final', 'Revenda trouxe o problema e o que já tentou', 'Como foi resolvido'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const date = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: process.env.APP_TZ || 'America/Sao_Paulo' }) : '');
   const label = (list, k) => (list.find((x) => x.key === k) || { label: k }).label;
@@ -798,4 +833,9 @@ db.init().then(() => {
   setInterval(lmiCheck, 600000);
   setTimeout(rescue.queue, 30000);
   setInterval(rescue.queue, 3600000);
+  // ConectDesk: atendimentos alterados (rascunhos, conversa e relatórios) a cada 2 minutos; na primeira vez, 60 dias.
+  // Atendimento novo também conta como sessão recebida para o alerta de sessões paradas.
+  conectdesk.setOnArrival(() => lmialert.received().catch((e) => console.error('[logmein alerta]', e.message)));
+  setTimeout(conectdesk.queue, 20000);
+  setInterval(conectdesk.queue, Number(process.env.CONECTDESK_SYNC_MINUTES || 2) * 60000);
 });

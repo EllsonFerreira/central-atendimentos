@@ -140,6 +140,22 @@ configure a chave da API e o remetente em **Configurações → 4. E-mails** (ou
   registra tickets aqui não gera rascunhos.
 - Configurações mostra os **últimos envios recebidos**, com os campos que o Rescue mandou (para conferência).
 
+### ConectDesk: funciona junto com o LogMeIn
+O ConectDesk (acesso remoto próprio da ACS) entra na mesma lista **Sessões remotas**, com a etiqueta da origem.
+- **Como liga:** no Admin do ConectDesk, *Configurações → Integrações*, crie uma chave só para a Central com as permissões
+  **Histórico de atendimentos** e **Conversas**. Cole em *Configurações → 7. ConectDesk*. A chave é testada, fica só no
+  servidor e não volta para a tela.
+- **Como chega:** o ConectDesk não avisa a Central (não há webhook). A Central consulta a API a cada 2 minutos, só o que
+  mudou (`CONECTDESK_SYNC_MINUTES` muda o intervalo). Na primeira vez traz 60 dias de histórico, que vai **só para os relatórios**.
+- **Rascunhos:** cada atendimento iniciado depois da conexão vira rascunho de cada técnico que passou por ele
+  (transferências incluídas). O técnico é reconhecido **pelo nome**, porque a API ainda não manda ID nem e-mail: vale o
+  campo *Nome no ConectDesk* da Equipe ou, se vazio, o nome do cadastro. Nome sem cadastro aparece como aviso em
+  Configurações. Preencher o nome depois devolve o rascunho para a pessoa.
+- **Ao terminar:** a duração e a conversa do atendimento entram no ticket (ou ficam no rascunho até ele ser aberto).
+- **Relatórios:** espera, sessão ativa, desistências (encerrado sem técnico) e avaliação dos clientes. O filtro
+  *Origem das sessões* separa LogMeIn e ConectDesk.
+- Limite da API: 60 consultas por minuto por chave. A Central usa no máximo 40 por rodada.
+
 ### Identidade visual ACS
 
 Telas, página do link do cliente e e-mails seguem o padrão dos relatórios da ACS: vermelho `#E30613`, preto/grafite,
