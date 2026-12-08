@@ -324,7 +324,7 @@ async function refreshCounts() {
     lmi.classList.toggle('hot', S.stats.logmein > 0);
   }
   if (S.lastLogmein !== undefined && S.stats.logmein > S.lastLogmein && !/^#\/logmein(\?|$)/.test(location.hash))
-    toast(`Nova sessão do LogMeIn para registrar (${S.stats.logmein} em Sessões LogMeIn).`);
+    toast(`Nova sessão para registrar (${S.stats.logmein} em Sessões remotas).`);
   S.lastLogmein = S.stats.logmein;
   // Alerta para administradores: sessões do LogMeIn pararam de chegar no horário de atendimento.
   const banner = $('#lmiBanner');
@@ -580,7 +580,7 @@ function renderShell() {
         <nav>
           ${navLink('#/', 'painel', 'home', 'Painel')}
           ${navLink('#/novo', 'novo', 'plus', 'Novo ticket')}
-          ${navLink('#/logmein', 'logmein', 'remote', 'Sessões LogMeIn', '<span class="count" data-count="logmein">0</span>')}
+          ${navLink('#/logmein', 'logmein', 'remote', 'Sessões remotas', '<span class="count" data-count="logmein">0</span>')}
           ${navLink('#/tickets?assignee=me&open=1', 'meus', 'mine', 'Meus tickets', '<span class="count" data-count="mine">0</span>')}
           ${navLink('#/tickets', 'tickets', 'list', 'Todos os tickets')}
           ${S.meta.statuses
@@ -605,7 +605,7 @@ function renderShell() {
       <div class="main">
         <header class="top">
           <button type="button" class="icon-btn" id="sideToggle" aria-controls="side" aria-label="Mostrar ou ocultar o menu">${ic('menu')}</button>
-          <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, ID sessão, título, cliente ou solicitante…"></form>
+          <form id="searchForm"><input name="q" placeholder="Buscar por nº do ticket, CNPJ, cliente, ID sessão, título ou solicitante…"></form>
           <span class="grow"></span>
           <button type="button" class="icon-btn" id="themeToggle"></button>
           <a class="btn" href="#/novo">+ Novo ticket</a>
@@ -640,7 +640,7 @@ function renderShell() {
   $('#searchForm').onsubmit = (e) => {
     e.preventDefault();
     const q = e.target.q.value.trim();
-    if (/^\d{12,}$/.test(q)) location.hash = `#/tickets/${q}`;
+    if (/^202\d{9}$/.test(q)) location.hash = `#/tickets/${q}`; // nº do ticket: AAAAMMDDNNNN; CNPJ e nº do ConectDesk (DDMMAAAA…) viram busca
     else location.hash = `#/tickets?p=todos&q=${encodeURIComponent(q)}`;
   };
 }
@@ -818,7 +818,7 @@ async function pageTickets(main, params) {
       <div class="actions"><a class="btn ghost" href="/api/export.csv?${withSector(new URLSearchParams({ ...(from ? { from, to } : {}), ...(params.get('revenda') === '1' ? { revenda: '1' } : {}) }))}">Exportar CSV</a><a class="btn" href="#/novo">+ Novo ticket</a></div></div>
     <div class="card">
       <form class="filters" id="filters">
-        <input name="q" placeholder="Número do ticket" inputmode="search" value="${esc(params.get('q') || '')}" aria-label="Número do ticket">
+        <input name="q" placeholder="Nº do ticket, CNPJ ou cliente" inputmode="search" value="${esc(params.get('q') || '')}" aria-label="Número do ticket, CNPJ ou cliente">
         <select name="status" aria-label="Status"><option value="">Todos os status</option><option value="__open" ${params.get('open') === '1' && !status ? 'selected' : ''}>Somente em aberto</option>${statusOpts(status)}</select>
         <select name="priority" aria-label="Prioridade">${prioOpts(params.get('priority'), 'Todas as prioridades')}</select>
         ${
@@ -837,7 +837,9 @@ async function pageTickets(main, params) {
   const apply = () => {
     const d = formData(form);
     const q = String(d.q || '').trim();
-    if (/^\d{12,}$/.test(q)) return (location.hash = `#/tickets/${q}`); // número completo: abre o ticket direto
+    if (/^202\d{9}$/.test(q)) return (location.hash = `#/tickets/${q}`); // número completo (AAAAMMDDNNNN): abre o ticket direto
+    // Busca por CNPJ procura em todas as datas (o padrão "hoje" esconderia os tickets antigos do cliente).
+    const isCnpj = q.replace(/\D/g, '').length >= 5 && /^[\d.\/\-\s]+$/.test(q);
     const p = new URLSearchParams();
     if (q) p.set('q', q);
     if (d.status === '__open') p.set('open', '1');
@@ -848,6 +850,7 @@ async function pageTickets(main, params) {
     if (params.get('client')) p.set('client', params.get('client'));
     if (d.p === 'custom') p.set('from', d.from || ymd(new Date())), p.set('to', d.to || d.from || ymd(new Date()));
     else if (d.p !== 'hoje') p.set('p', d.p);
+    else if (isCnpj && q !== (params.get('q') || '')) p.set('p', 'todos');
     location.hash = '#/tickets' + (p.toString() ? '?' + p : '');
   };
   form.onsubmit = (e) => {
@@ -971,8 +974,8 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
   // Aberto a partir de uma sessão do LogMeIn: já vem com canal, ID da sessão, cliente sugerido e responsável.
   const draft = params.get('logmein') ? await api('GET', `/api/logmein/${encodeURIComponent(params.get('logmein'))}`) : null;
   if (draft && draft.status !== 'pendente') {
-    main.innerHTML = `<div class="empty">Esta sessão do LogMeIn já ${draft.ticket_number ? `virou o ticket <a href="#/tickets/${esc(draft.ticket_number)}">${esc(draft.ticket_number)}</a>` : 'foi descartada'}.
-      <br><a href="#/logmein">Voltar para Sessões LogMeIn</a></div>`;
+    main.innerHTML = `<div class="empty">Esta sessão do ${srcName(draft.source)} já ${draft.ticket_number ? `virou o ticket <a href="#/tickets/${esc(draft.ticket_number)}">${esc(draft.ticket_number)}</a>` : 'foi descartada'}.
+      <br><a href="#/logmein">Voltar para Sessões remotas</a></div>`;
     return;
   }
   const { number: reserved } = await api('POST', '/api/tickets/reserve');
@@ -986,13 +989,13 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
         ${
           draft
             ? `<input type="hidden" name="logmein_draft" value="${draft.id}">
-          <div class="card pad box-ok small" style="margin-bottom:14px">🖥 <b>Sessão LogMeIn ${esc(draft.session_id)}</b> · iniciada ${esc(fmt(draft.started_at))}
+          <div class="card pad box-ok small" style="margin-bottom:14px">🖥 <b>Sessão ${srcName(draft.source)} ${esc(draft.session_id)}</b> · iniciada ${esc(fmt(draft.started_at))}
             ${draft.ended_at ? ` · encerrada${draft.work_time ? ` (${esc(draft.work_time)})` : ''}` : ' · em andamento'}
             ${draft.customer_fields.length ? `<br>Cliente informou: <b>${esc(draft.customer_fields.join(' · '))}</b>` : ''}
             <br>💬 ${
               draft.chat_lines
                 ? `<b>Conversa do chat recebida (${draft.chat_lines} linhas):</b> será registrada no ticket ao clicar em Abrir ticket.`
-                : 'A conversa do chat será registrada no ticket quando a sessão for encerrada no LogMeIn.'
+                : `A conversa do chat será registrada no ticket quando a sessão for encerrada no ${srcName(draft.source)}.`
             }
             <br><span class="muted">Já preenchido: canal, ID da sessão${draft.client_id ? ', cliente (confira)' : ''} e responsável. Complete categoria, status e o problema.</span></div>`
             : ''
@@ -1007,7 +1010,7 @@ async function pageNewTicket(main, params = new URLSearchParams()) {
           <label class="check"><input type="checkbox" name="is_revenda" value="1"> <b>Atendimento de revenda</b> <span class="muted small">(selecione a revenda no campo Cliente)</span></label>
           <div id="endClientBox" hidden style="margin-top:8px">${revendaQuestions()}<label>Cliente final atendido <span class="muted">(opcional)</span></label>
             <input name="end_client" maxlength="200" placeholder="Nome ou CNPJ do cliente da revenda, se for o caso"></div></div>
-        <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn) <span id="sessionReq">*</span></label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
+        <div class="field" id="sessionField" hidden><label>ID sessão (LogMeIn/ConectDesk) <span id="sessionReq">*</span></label><input name="session_id" maxlength="100" autocomplete="off" placeholder="Código da sessão de acesso remoto"></div>
         <div class="field"><label>Título do problema <span class="muted">(opcional)</span></label><input name="title" maxlength="200" placeholder="Se ficar em branco, usa a categoria › subcategoria"></div>
         <div class="field"><label id="descLabel">Descrição completa do problema *</label>
           <div id="descEditor"></div><input type="hidden" name="description"></div>
@@ -1187,7 +1190,13 @@ async function ticketOpenedDialog(number, back, renumbered) {
   else location.hash = target;
 }
 
-// ---------- sessões do LogMeIn Rescue (rascunhos de ticket) ----------
+// ---------- sessões remotas: LogMeIn Rescue e ConectDesk (rascunhos de ticket) ----------
+function srcName(s) {
+  return s === 'conectdesk' ? 'ConectDesk' : 'LogMeIn';
+}
+function srcTag(s) {
+  return `<span class="tag ${s === 'conectdesk' ? 'tag-cd' : 'tag-lmi'}">${srcName(s)}</span>`;
+}
 // Cada sessão aberta no Rescue chega aqui; o técnico abre o ticket de cada uma (pode abrir várias em abas).
 let logmeinTimer = null;
 let logmeinDiscardedOpen = false;
@@ -1214,12 +1223,12 @@ async function pageLogmein(main, params = new URLSearchParams()) {
   const perTech = Object.entries(list.reduce((acc, d) => ((acc[d.user_name || 'Sem técnico'] = (acc[d.user_name || 'Sem técnico'] || 0) + 1), acc), {})).sort((a, b) => b[1] - a[1]);
   const discardedWhen = (d) => `${d.discard_reason === 'auto' ? 'Descartada automaticamente' : 'Descartada'} em ${esc(fmt(d.updated_at))}`;
   main.innerHTML = `
-    <div class="head"><h1>Sessões LogMeIn <span class="muted small">(${list.length} ${pending ? 'para registrar' : 'descartada(s)'}${all ? ' · todos os técnicos' : ''})</span></h1>
+    <div class="head"><h1>Sessões remotas <span class="muted small">(${list.length} ${pending ? 'para registrar' : 'descartada(s)'}${all ? ' · todos os técnicos' : ''})</span></h1>
       <div class="actions">${isAdmin() ? `<a class="btn ghost" href="${all ? '#/logmein' : '#/logmein?todos=1'}">${all ? 'Ver só as minhas' : 'Ver de todos os técnicos'}</a>` : ''}<button class="btn ghost" id="lmiRefresh">Atualizar</button></div></div>
     <p class="muted small" style="margin-top:-6px">${
       all
-        ? 'Sessões do LogMeIn de todos os técnicos. Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente — use a situação "Descartadas automaticamente" para ver quem as deixou vencer.'
-        : 'Cada sessão que você iniciar no LogMeIn Rescue aparece aqui com canal, ID da sessão e cliente já preenchidos. Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente.'
+        ? 'Sessões do LogMeIn e do ConectDesk de todos os técnicos. Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente — use a situação "Descartadas automaticamente" para ver quem as deixou vencer.'
+        : 'Cada sessão que você atender no LogMeIn Rescue ou no ConectDesk aparece aqui com canal, ID da sessão e cliente já preenchidos (as do ConectDesk chegam em até 2 minutos). Sessões sem registro há 7 dias sem movimentação são descartadas automaticamente.'
     }
       Use <b>Abrir ticket</b> para completar, ou <b>↗</b> para abrir em outra aba e registrar vários atendimentos ao mesmo tempo.</p>
     ${
@@ -1242,10 +1251,10 @@ async function pageLogmein(main, params = new URLSearchParams()) {
         .map(
           (d) => `<tr>
           <td style="white-space:nowrap">${esc(fmt(d.started_at))}</td>
-          <td class="mono">${esc(d.session_id)}</td>
+          <td><span class="mono">${esc(d.session_id)}</span><div>${srcTag(d.source)}</div></td>
           <td>${d.client_name ? `<b>${esc(d.client_name)}</b>` : '<span class="muted">não identificado</span>'}
-            ${d.customer_fields.length ? `<div class="muted small">no LogMeIn: ${esc(d.customer_fields.join(' · '))}</div>` : ''}</td>
-          ${admin ? `<td>${d.user_id ? esc(d.user_name) : `<select class="lmi-assign" data-id="${d.id}" style="width:auto;font-size:12px">${techOpts(null)}</select><div class="danger-text small">ID ${esc(d.tech_id || '?')} sem cadastro</div>`}</td>` : ''}
+            ${d.customer_fields.length ? `<div class="muted small">no ${srcName(d.source)}: ${esc(d.customer_fields.join(' · '))}</div>` : ''}</td>
+          ${admin ? `<td>${d.user_id ? esc(d.user_name) : `<select class="lmi-assign" data-id="${d.id}" style="width:auto;font-size:12px">${techOpts(null)}</select><div class="danger-text small">${d.source === 'conectdesk' ? `${esc(d.tech_name || '?')} sem cadastro` : `ID ${esc(d.tech_id || '?')} sem cadastro`}</div>`}</td>` : ''}
           ${
             pending
               ? `<td style="white-space:nowrap">${d.ended_at ? `Encerrada${d.work_time ? ` · ${esc(d.work_time)}` : ''}` : '<span class="badge" style="--c:#16a34a">em andamento</span>'}</td>
@@ -1259,7 +1268,7 @@ async function pageLogmein(main, params = new URLSearchParams()) {
         )
         .join('')}
     </tbody></table></div></div>`
-        : `<div class="card"><div class="empty">${pending ? 'Nenhuma sessão do LogMeIn aguardando registro.' : 'Nenhuma sessão descartada com esses filtros.'}${isAdmin() && !all ? '<br><span class="small">A integração é configurada em <a href="#/config">Configurações</a> → LogMeIn Rescue.</span>' : ''}</div></div>`
+        : `<div class="card"><div class="empty">${pending ? 'Nenhuma sessão aguardando registro.' : 'Nenhuma sessão descartada com esses filtros.'}${isAdmin() && !all ? '<br><span class="small">As integrações são configuradas em <a href="#/config">Configurações</a> → LogMeIn Rescue e ConectDesk.</span>' : ''}</div></div>`
     }
     ${
       discarded.length
@@ -1430,7 +1439,7 @@ async function pageTicket(main, number) {
       <div>
         <div class="num mono">#${t.number}</div>
         <h1>${esc(t.title)}</h1>
-        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span>${Number(t.is_revenda) ? ' <span class="tag tag-revenda">Revenda</span>' : ''} ${esc(t.nome_fantasia)}${t.end_client ? ` · cliente final <b>${esc(t.end_client)}</b>` : ''}${t.session_id ? ` · Sessão LogMeIn <b class="mono">${esc(t.session_id)}</b>` : ''} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
+        <div class="muted"><span class="tag">${esc(t.sector_name || '—')}</span>${Number(t.is_revenda) ? ' <span class="tag tag-revenda">Revenda</span>' : ''} ${esc(t.nome_fantasia)}${t.end_client ? ` · cliente final <b>${esc(t.end_client)}</b>` : ''}${t.session_id ? ` · Sessão <b class="mono">${esc(t.session_id)}</b>` : ''} · aberto por ${esc(t.created_by_name || '—')} em ${fmt(t.created_at)}${t.closed_at ? ` · concluído em ${fmt(t.closed_at)}` : ''}</div>
       </div>
       <div style="text-align:right">
         <div style="margin-bottom:8px">${badge(t.status)} ${prio(t.priority)}</div>
@@ -1463,7 +1472,7 @@ async function pageTicket(main, number) {
           <div class="field"><label>Título</label><input name="title" value="${esc(t.title)}"></div>
           ${
             t.session_id || sessionRule(t.channel)
-              ? `<div class="field"><label>ID sessão (LogMeIn)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>`
+              ? `<div class="field"><label>ID sessão (LogMeIn/ConectDesk)</label><input name="session_id" value="${esc(t.session_id || '')}" maxlength="100" autocomplete="off" ${t.session_id ? 'required' : ''}></div>`
               : ''
           }
           ${
@@ -1866,8 +1875,10 @@ function userDialog(u, after) {
        <div class="field"><label>Usuário do Trello <span class="muted">(opcional)</span></label><input name="trello_username" value="${esc(u.trello_username || '')}" placeholder="deixe em branco se não usa o Trello"></div>
        <div class="field"><label>ID do técnico no LogMeIn Rescue <span class="muted">(opcional)</span></label><input name="logmein_tech_id" value="${esc(u.logmein_tech_id || '')}" maxlength="50" autocomplete="off" placeholder="ex.: 12345678"></div>
      </div>
-     <p class="muted small" style="margin-top:-4px">Com o ID do LogMeIn, cada sessão que o técnico abrir no Rescue chega aqui como um ticket pré-pronto em <b>Sessões LogMeIn</b>.
+     <p class="muted small" style="margin-top:-4px">Com o ID do LogMeIn, cada sessão que o técnico abrir no Rescue chega aqui como um ticket pré-pronto em <b>Sessões remotas</b>.
        O ID fica no Admin Center do Rescue, na guia <b>Organização</b>, ao selecionar o técnico.</p>
+     <div class="field"><label>Nome no ConectDesk <span class="muted">(só se for diferente do nome acima)</span></label><input name="conectdesk_name" value="${esc(u.conectdesk_name || '')}" maxlength="120" autocomplete="off" placeholder="como aparece no cadastro de usuários do ConectDesk"></div>
+     <p class="muted small" style="margin-top:-4px">O ConectDesk identifica o técnico pelo nome (sem diferenciar acentos e maiúsculas). Se o nome lá for diferente do nome aqui, informe-o acima.</p>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
      <p class="muted small">Usuário do Trello é opcional: o técnico usa a plataforma normalmente sem ele, e os cards já recebem a etiqueta "Técnico: nome".
@@ -2408,7 +2419,7 @@ async function pageReports(main, params) {
   const preset = params.get('p') || (params.get('from') ? 'custom' : '30d');
   const [from, to] = preset === 'custom' ? [params.get('from') || ymd(new Date()), params.get('to') || ymd(new Date())] : periodRange(preset);
   const tab = REP_TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'visao';
-  const f = { assignee: params.get('assignee') || '', module: params.get('module') || '', channel: params.get('channel') || '', revenda: params.get('revenda') === 'incluir' ? 'incluir' : 'separar' };
+  const f = { assignee: params.get('assignee') || '', module: params.get('module') || '', channel: params.get('channel') || '', revenda: params.get('revenda') === 'incluir' ? 'incluir' : 'separar', origem: ['logmein', 'conectdesk'].includes(params.get('origem')) ? params.get('origem') : '' };
   const q = withSector(new URLSearchParams({ from, to, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }));
   const r = await api('GET', '/api/reports/gestao?' + q);
   const sectorLabel = viewSector() ? sectorName(viewSector()) : 'Todos os setores';
@@ -2420,6 +2431,7 @@ async function pageReports(main, params) {
     f.module && `módulo ${f.module}`,
     f.channel && `canal ${f.channel}`,
     f.revenda === 'incluir' ? 'revenda incluída no suporte' : 'revenda separada',
+    f.origem && `sessões ${f.origem === 'conectdesk' ? 'ConectDesk' : 'LogMeIn'}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -2440,6 +2452,7 @@ async function pageReports(main, params) {
       <div class="field"><label>Módulo do sistema</label><select name="module"><option value="">Todos</option>${opts(modules.map((n) => [n, n]), f.module)}</select></div>
       <div class="field"><label>Canal</label><select name="channel"><option value="">Todos</option>${opts(S.catalog.channels.map((c) => [c.name, c.name]), f.channel)}</select></div>
       <div class="field"><label>Atendimentos de revenda</label><select name="revenda">${opts([['separar', 'Separados (aba Revendas)'], ['incluir', 'Incluir no suporte']], f.revenda)}</select></div>
+      <div class="field"><label>Origem das sessões</label><select name="origem">${opts([['', 'Todas'], ['logmein', 'LogMeIn'], ['conectdesk', 'ConectDesk']], f.origem)}</select></div>
       <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Atualizar</button></div>
     </form>
     <div class="rtabs no-print" role="tablist">${REP_TABS.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}${k === 'bugs' && r.bugs.qa + r.bugs.dev ? `<span class="n">${r.bugs.qa + r.bugs.dev}</span>` : ''}${k === 'revendas' && r.revendas.tickets ? `<span class="n">${r.revendas.tickets}</span>` : ''}</button>`).join('')}</div>
@@ -2455,7 +2468,7 @@ async function pageReports(main, params) {
     const p = new URLSearchParams();
     if (form.p.value === 'custom') p.set('from', form.from.value), p.set('to', form.to.value);
     else p.set('p', form.p.value);
-    for (const k of ['assignee', 'module', 'channel']) if (form[k].value) p.set(k, form[k].value);
+    for (const k of ['assignee', 'module', 'channel', 'origem']) if (form[k].value) p.set(k, form[k].value);
     if (form.revenda.value === 'incluir') p.set('revenda', 'incluir');
     p.set('tab', overrides.tab || tab);
     location.hash = '#/relatorios?' + p;
@@ -2481,12 +2494,19 @@ async function pageReports(main, params) {
   };
 }
 
-const sourceNote = (r) =>
-  `Sessões do LogMeIn${r.apiOn ? ' (API de relatórios do Rescue + envios automáticos)' : ' (envios automáticos)'}${r.dataSince ? `, disponíveis desde ${fmt(r.apiSince && r.apiSince < r.dataSince ? r.apiSince : r.dataSince).slice(0, 10)}` : ''}.`;
+const sourceNote = (r) => {
+  const parts = [];
+  if (r.origem !== 'conectdesk')
+    parts.push(`LogMeIn${r.apiOn && r.origem !== 'conectdesk' && r.apiSince ? ' (API de relatórios do Rescue + envios automáticos)' : ' (envios automáticos)'}${r.dataSince ? `, desde ${fmt(r.apiSince && r.apiSince < r.dataSince ? r.apiSince : r.dataSince).slice(0, 10)}` : ''}`);
+  if (r.origem !== 'logmein' && r.cdOn) parts.push(`ConectDesk (API de integração)${r.cdSince ? `, desde ${fmt(r.cdSince).slice(0, 10)}` : ''}`);
+  const bs = r.bySource || {};
+  const counts = r.origem ? '' : bs.logmein != null || bs.conectdesk != null ? ` Sessões no período: ${nf(bs.logmein || 0)} LogMeIn · ${nf(bs.conectdesk || 0)} ConectDesk.` : '';
+  return `Sessões remotas: ${parts.join(' + ') || 'nenhuma fonte conectada'}.${counts}`;
+};
 const apiOffNote = (r) =>
   r.apiOn
     ? ''
-    : `<div class="insight warn"><span class="ic">!</span><div><b>Desistências indisponíveis:</b> conecte a API de relatórios do Rescue em <a href="#/config">Configurações</a> → LogMeIn Rescue para ver os clientes que desistiram da fila.</div></div>`;
+    : `<div class="insight warn"><span class="ic">!</span><div><b>Desistências indisponíveis:</b> conecte a API de relatórios do Rescue (Configurações → LogMeIn Rescue) ou o ConectDesk (Configurações → ConectDesk) em <a href="#/config">Configurações</a> para ver os clientes que desistiram da fila.</div></div>`;
 
 const REP_VIEWS = {
   // ---------------- visão geral ----------------
@@ -2497,10 +2517,11 @@ const REP_VIEWS = {
       return `<div class="kpis">
         ${kpiBox('Tickets abertos', nf(o.tickets), diff == null ? 'sem período anterior' : `<span class="${diff > 0 ? 'down' : 'up'}">${diff > 0 ? '▲' : '▼'} ${pctTxt(Math.abs(diff))}</span> vs. período anterior (${nf(o.ticketsPrev)})`)}
         ${kpiBox('Clientes atendidos', nf(o.clients), `${nf(o.recurring)} recorrentes (5+ tickets)`)}
-        ${kpiBox('Sessões LogMeIn', nf(o.sessions), `taxa de registro ${pctTxt(o.registrationRate)}`)}
+        ${kpiBox('Sessões remotas', nf(o.sessions), `taxa de registro ${pctTxt(o.registrationRate)}`)}
         ${kpiBox('Espera média na fila', fmtDur(o.waitAvg), `mediana ${fmtDur(o.waitMedian)}`)}
         ${kpiBox('Sessão ativa (média)', fmtDur(o.activeAvg), `mediana ${fmtDur(o.activeMedian)} · sem a espera`)}
-        ${kpiBox('Desistências na fila', r.apiOn ? nf(o.missed) : '—', r.apiOn ? `${pctTxt(o.abandonRate, 1)} dos clientes que entraram` : 'conecte a API do Rescue')}
+        ${kpiBox('Desistências na fila', r.apiOn ? nf(o.missed) : '—', r.apiOn ? `${pctTxt(o.abandonRate, 1)} dos clientes que entraram` : 'conecte o Rescue ou o ConectDesk')}
+        ${r.rating && r.rating.n ? kpiBox('Avaliação dos clientes', `${r.rating.avg.toFixed(1).replace('.', ',')} / 5`, `${nf(r.rating.n)} ${r.rating.n === 1 ? 'avaliação' : 'avaliações'} ConectDesk${r.rating.resolved != null ? ` · ${pctTxt(r.rating.resolved)} resolvido` : ''}`) : ''}
         ${kpiBox('Bugs reportados', nf(o.bugsReported), `abertos: ${o.bugsQa} em Qualidade · ${o.bugsDev} em DEV`)}
       </div>
       ${apiOffNote(r)}
@@ -2519,7 +2540,7 @@ const REP_VIEWS = {
           ['Tickets no período anterior', o.ticketsPrev],
           ['Clientes atendidos', o.clients],
           ['Clientes recorrentes (5+)', o.recurring],
-          ['Sessões LogMeIn', o.sessions],
+          ['Sessões remotas', o.sessions],
           ['Espera média (min)', durMin(o.waitAvg)],
           ['Espera mediana (min)', durMin(o.waitMedian)],
           ['Sessão ativa média (min)', durMin(o.activeAvg)],
@@ -2571,7 +2592,7 @@ const REP_VIEWS = {
     html: ({ r }) => `${repCard(
       'Quem mais atende',
       tableHtml(
-        [['Técnico'], ['Tickets', 1], ['Sessões LogMeIn', 1], ['Sessão ativa (média)', 1], ['Espera dos clientes (média)', 1], ['Sessões recebidas', 1], ['Registradas', 1], ['Pendentes', 1], ['Descartadas auto.', 1], ['Taxa de registro', 1]],
+        [['Técnico'], ['Tickets', 1], ['Sessões remotas', 1], ['Sessão ativa (média)', 1], ['Espera dos clientes (média)', 1], ['Sessões recebidas', 1], ['Registradas', 1], ['Pendentes', 1], ['Descartadas auto.', 1], ['Taxa de registro', 1]],
         r.techs.map((t) => ({
           cells: [
             `<b>${esc(t.name)}</b>`,
@@ -2593,7 +2614,7 @@ const REP_VIEWS = {
     <div class="rep-grid">${repCard('Tickets por técnico', barsView(r.techs.filter((t) => t.tickets).map((t) => ({ name: t.name, n: t.tickets }))))}
       ${repCard('Sessões LogMeIn por técnico', barsView(r.techs.filter((t) => t.sessions).map((t) => ({ name: t.name, n: t.sessions }))))}</div>`,
     csv: ({ r }) => [
-      ['Técnico', 'Tickets', 'Sessões LogMeIn', 'Sessão ativa média (min)', 'Espera média dos clientes (min)', 'Sessões recebidas', 'Registradas', 'Pendentes', 'Descartadas automaticamente', 'Taxa de registro (%)'],
+      ['Técnico', 'Tickets', 'Sessões remotas', 'Sessão ativa média (min)', 'Espera média dos clientes (min)', 'Sessões recebidas', 'Registradas', 'Pendentes', 'Descartadas automaticamente', 'Taxa de registro (%)'],
       r.techs.map((t) => [t.name, t.tickets, t.sessions, durMin(t.activeAvg), durMin(t.waitAvg), t.drafts, t.registered, t.pending, t.autoDiscarded, t.registrationRate == null ? '' : dec(t.registrationRate * 100)]),
     ],
   },
@@ -3209,7 +3230,7 @@ Content-Type: application/json
 
       <div class="card pad" id="logmeinCfg">
         <h2>6. LogMeIn Rescue (sessões viram tickets pré-prontos)</h2>
-        <p class="muted">Cada sessão iniciada no Rescue chega em <a href="#/logmein">Sessões LogMeIn</a> do técnico, com canal, ID da sessão e cliente já preenchidos.
+        <p class="muted">Cada sessão iniciada no Rescue chega em <a href="#/logmein">Sessões remotas</a> do técnico, com canal, ID da sessão e cliente já preenchidos.
           O técnico é identificado pelo <b>ID do técnico no LogMeIn</b> do cadastro da <a href="#/usuarios">Equipe</a>.</p>
         <ol>
           <li>No <b>Admin Center</b> do Rescue, selecione o grupo de técnicos e abra a guia <b>Configurações</b> → <b>Exportação de dados da sessão</b>.</li>
@@ -3251,7 +3272,86 @@ Content-Type: application/json
         </form>
         <div class="actions" id="rscActions" style="justify-content:flex-start;display:none"><button type="button" class="btn ghost" id="rscSync">Sincronizar agora</button><button type="button" class="btn ghost" id="rscNode">Trocar ID do grupo</button><button type="button" class="btn ghost danger" id="rscOff">Desconectar</button></div>
       </div>
+
+      <div class="card pad" id="cdCfg">
+        <h2>7. ConectDesk (sessões viram tickets pré-prontos) <span id="cdBadge"></span></h2>
+        <p class="muted">A Central consulta a API do ConectDesk <b>a cada 2 minutos</b>. Cada atendimento vira rascunho em <a href="#/logmein">Sessões remotas</a>
+          de cada técnico que passou por ele (reconhecido pelo nome, ou pelo <b>Nome no ConectDesk</b> da <a href="#/usuarios">Equipe</a>); ao terminar, a conversa vai para o ticket.
+          Espera, duração, desistências e avaliações entram nos <a href="#/relatorios?tab=tempo">Relatórios</a>. Na primeira vez, traz o histórico de 60 dias (só para os relatórios).</p>
+        <ol class="small">
+          <li>No <b>Admin do ConectDesk</b>, vá em <b>Configurações → Integrações</b> e crie uma chave chamada "Central de Atendimentos".</li>
+          <li>Marque só as permissões <b>Histórico de atendimentos</b> e <b>Conversas (chat)</b>, confirme e copie a chave (ela aparece uma vez só).</li>
+          <li>Cole abaixo e clique em <b>Conectar</b>. A chave é testada e guardada no servidor; ela não aparece de novo nesta tela.</li>
+        </ol>
+        <div id="cdStatus" class="small" style="margin-bottom:10px"></div>
+        <form id="cdForm" class="row" autocomplete="off">
+          <div class="field" style="flex:2"><label>Chave da API (cdk_…)</label><input name="key" type="password" autocomplete="new-password" required placeholder="cdk_…"></div>
+          <div class="field" style="flex:2"><label>Endereço da API</label><input name="base" class="mono" style="font-size:12px" placeholder="https://acs.conectdesk.com.br/api/integracao/v1"></div>
+          <div class="field"><label>&nbsp;</label><button class="btn">Conectar</button></div>
+        </form>
+        <div class="actions" id="cdActions" style="justify-content:flex-start;display:none"><button type="button" class="btn ghost" id="cdSync">Sincronizar agora</button><button type="button" class="btn ghost" id="cdChange">Trocar chave</button><button type="button" class="btn ghost danger" id="cdOff">Desconectar</button></div>
+        <div id="cdUnmatched" class="small" style="margin-top:10px"></div>
+      </div>
     </div>`;
+
+  // ConectDesk (API de integração, somente leitura)
+  const loadCd = () =>
+    api('GET', '/api/settings/conectdesk')
+      .then((c) => {
+        $('#cdBadge').innerHTML = c.connected ? (c.lastError ? '<span class="badge" style="--c:#dc2626">com erro</span>' : '<span class="badge" style="--c:#16a34a">conectado</span>') : '';
+        $('#cdForm').style.display = c.connected ? 'none' : '';
+        $('#cdActions').style.display = c.connected ? '' : 'none';
+        $('#cdForm').base.value = c.base || '';
+        $('#cdStatus').innerHTML = c.connected
+          ? `Chave <b class="mono">${esc(c.keyHint)}</b> · ${nf(c.rows)} atendimento(s) importado(s)${c.since ? ` desde ${esc(fmt(c.since).slice(0, 10))}` : ''}
+             · ${c.running ? '<b>sincronizando…</b>' : c.lastSync ? `última consulta ${esc(fmt(c.lastSync))}` : 'aguardando a primeira consulta'}${c.backfillPending ? ' · buscando o histórico de 60 dias' : ''}
+             ${c.draftsFrom ? `<br><span class="muted">Rascunhos para atendimentos iniciados a partir de ${esc(fmt(c.draftsFrom))}.</span>` : ''}
+             ${c.lastError ? `<div class="trello-err">Último erro: ${esc(c.lastError)}</div>` : ''}`
+          : '<span class="muted">Não conectado.</span>';
+        $('#cdUnmatched').innerHTML = c.connected && c.unmatched.length
+          ? `<div class="insight warn"><span class="ic">!</span><div><b>Técnicos do ConectDesk sem cadastro na Equipe</b> (as sessões deles não viram rascunho):
+              ${c.unmatched.map((x) => `<b>${esc(x.name)}</b>`).join(', ')}. Cadastre a pessoa ou preencha o <b>Nome no ConectDesk</b> em <a href="#/usuarios">Equipe</a>.</div></div>`
+          : '';
+        if (c.running || c.backfillPending) setTimeout(() => location.hash.startsWith('#/config') && loadCd(), 15000);
+      })
+      .catch(() => {});
+  loadCd();
+  $('#cdForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await busy($('button', f), () => api('POST', '/api/settings/conectdesk', { key: f.key.value, base: f.base.value }));
+      f.key.value = '';
+      toast('ConectDesk conectado. Os atendimentos começam a chegar em instantes.');
+      loadCd();
+    } catch (err) {
+      f.key.value = '';
+      fail(err);
+    }
+  };
+  $('#cdSync').onclick = async (e) => {
+    try {
+      await busy(e.target, () => api('POST', '/api/settings/conectdesk/sync'));
+      toast('Consulta ao ConectDesk iniciada.');
+      setTimeout(loadCd, 2000);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  $('#cdChange').onclick = () => {
+    $('#cdForm').style.display = '';
+    $('#cdForm').key.focus();
+  };
+  $('#cdOff').onclick = async (e) => {
+    if (!confirm('Desconectar o ConectDesk? A chave é apagada da Central e as consultas param. Os dados já importados continuam nos relatórios.')) return;
+    try {
+      await busy(e.target, () => api('DELETE', '/api/settings/conectdesk'));
+      toast('ConectDesk desconectado. Revogue também a chave no Admin do ConectDesk.');
+      loadCd();
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   // Alerta de sessões do LogMeIn paradas
   const lmaForm = $('#lmaForm');
