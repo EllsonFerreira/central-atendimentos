@@ -291,7 +291,7 @@ async function logChat(row, chat) {
   await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'nota', 0, ?, ?)", [
     t.id,
     row.user_id,
-    `Registro da conversa do LogMeIn Rescue (sessão ${row.session_id}):\n\n${chat}`,
+    `Registro da conversa do ${row.source === 'conectdesk' ? 'ConectDesk' : 'LogMeIn Rescue'} (sessão ${row.session_id}):\n\n${chat}`,
     ts,
   ]);
   await db.all('UPDATE tickets SET updated_at = ? WHERE id = ?', [ts, t.id]);
@@ -304,19 +304,23 @@ async function logEndOnTicket(s) {
   // A transferência só chega no fim (registro da conversa): se o ticket já foi aberto, fica no histórico.
   const transferred = Object.fromEntries(rescueLines(s))['Transferido por'];
   const body = [
-    `Sessão LogMeIn ${s.session_id} encerrada${s.work_time ? ` · duração ${s.work_time}` : ''}.`,
+    `Sessão ${platform(s)} ${s.session_id} encerrada${s.work_time ? ` · duração ${s.work_time}` : ''}.`,
     transferred ? `Transferido por: ${transferred}` : '',
-    s.notes ? `Anotações do técnico no LogMeIn: ${s.notes}` : '',
+    s.notes ? `Anotações do técnico no ${platform(s)}: ${s.notes}` : '',
   ]
     .filter(Boolean)
     .join('\n');
   await db.all("INSERT INTO ticket_actions (ticket_id, user_id, type, internal, body, created_at) VALUES (?, ?, 'sistema', 1, ?, ?)", [t.id, s.user_id, body, now()]);
 }
 
+// Nome da plataforma da sessão (rascunhos e registros no ticket).
+const platform = (s) => (s && s.source === 'conectdesk' ? 'ConectDesk' : 'LogMeIn');
+
 // ---------- rascunhos ----------
 const view = (s) => ({
   id: s.id,
   session_id: s.session_id,
+  source: s.source || 'logmein',
   tech_id: s.tech_id,
   tech_name: s.tech_name,
   user_id: s.user_id,
@@ -418,7 +422,7 @@ async function assign(id, userId) {
 // Antes de abrir o ticket: confere que o rascunho é do usuário e ainda está pendente.
 async function checkDraft(id, user) {
   const s = await draftFor(id, user);
-  if (s.status !== 'pendente') throw fail(400, `Esta sessão do LogMeIn já ${s.status === 'convertido' ? `virou o ticket ${s.ticket_number}` : 'foi descartada'}.`);
+  if (s.status !== 'pendente') throw fail(400, `Esta sessão remota já ${s.status === 'convertido' ? `virou o ticket ${s.ticket_number}` : 'foi descartada'}.`);
   return s;
 }
 
@@ -458,4 +462,4 @@ async function recent(limit = 10) {
   return (await db.all(`${SELECT} ORDER BY s.updated_at DESC LIMIT ${Number(limit) || 10}`)).map((s) => ({ ...view(s), raw: JSON.parse(s.raw || '{}') }));
 }
 
-module.exports = { secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, restore, expireStale, assign, checkDraft, markConverted, linkManual, recent };
+module.exports = { suggestClient, logChat, logEndOnTicket, norm, secret, rotateSecret, checkSecret, logRejected, rejected, parse, receive, list, pendingCount, get, discard, restore, expireStale, assign, checkDraft, markConverted, linkManual, recent };

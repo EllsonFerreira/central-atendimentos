@@ -191,6 +191,26 @@ CREATE TABLE IF NOT EXISTS rescue_sessions (
   UNIQUE (area, session_id, start_at)
 );
 CREATE INDEX IF NOT EXISTS idx_rescue_start ON rescue_sessions(area, start_at);
+CREATE TABLE IF NOT EXISTS conectdesk_sessions (
+  id TEXT PRIMARY KEY,
+  numero TEXT,
+  status TEXT,
+  setor TEXT,
+  grupo TEXT,
+  tecnico TEXT,
+  cliente TEXT,
+  problema TEXT,
+  criado_em TEXT NOT NULL,
+  inicio TEXT,
+  fim TEXT,
+  espera_sec INTEGER,
+  atendimento_sec INTEGER,
+  avaliacao TEXT,
+  tecnicos TEXT,
+  alterado_em TEXT,
+  synced_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conectdesk_criado ON conectdesk_sessions(criado_em);
 CREATE TABLE IF NOT EXISTS catalog (
   id ${ID},
   kind TEXT NOT NULL,
@@ -235,6 +255,8 @@ async function init() {
   await addColumn('logmein_sessions', 'chat_logged', 'INTEGER NOT NULL DEFAULT 0'); // conversa já registrada no ticket
   await addColumn('logmein_sessions', 'discard_reason', 'TEXT');
   await addColumn('tickets', 'revenda_info', 'TEXT'); // revenda trouxe o problema e o que já tentou: sim / parcial / nao
+  await addColumn('logmein_sessions', 'source', 'TEXT'); // origem da sessão: NULL = LogMeIn, 'conectdesk' = ConectDesk
+  await addColumn('users', 'conectdesk_name', 'TEXT'); // nome do técnico no ConectDesk, quando diferente do nome daqui
   await addColumn('tickets', 'revenda_resolucao', 'TEXT'); // orientamos a revenda / fizemos pela revenda // descarte: 'manual' ou 'auto' (7 dias sem movimentação)
   // A primeira versão exigia ID de sessão único; agora cada técnico da sessão tem o próprio registro.
   if (usePg)

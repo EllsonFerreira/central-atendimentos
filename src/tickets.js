@@ -299,7 +299,7 @@ async function createTicket(fields, files, user) {
   if (isRevenda && !revInfo) throw fail(400, 'Atendimento de revenda: informe se a revenda trouxe o problema e o que já tentou.');
   if (isRevenda && !revResolucao) throw fail(400, 'Atendimento de revenda: informe como foi resolvido.');
   if (!description) throw fail(400, 'Informe a descrição do problema.');
-  if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn).');
+  if (sessionRule(channel) === 'required' && !sessionId) throw fail(400, 'Informe o ID da sessão (LogMeIn ou ConectDesk).');
   const client = await db.one('SELECT contato, telefone, email FROM clients WHERE id = ?', [clientId]);
   if (!client) throw fail(400, 'Selecione um cliente válido.');
   if (!statusByKey(fields.status)) throw fail(400, 'Selecione o status do ticket.');

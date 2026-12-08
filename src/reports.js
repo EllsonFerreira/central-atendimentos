@@ -4,6 +4,13 @@ const db = require('./db');
 const { STATUSES, isClosed, CLOSED_SQL } = require('./constants');
 
 const OFFSET = '-03:00';
+const normName = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 const TZ = process.env.APP_TZ || 'America/Sao_Paulo';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -192,17 +199,23 @@ const rawOf = (r) => {
 const num = (v) => (/^\d+$/.test(String(v || '')) ? Number(v) : null);
 const countBy = (list, keyOf) => list.reduce((m, x) => (inc(m, keyOf(x)), m), new Map());
 
-async function gestao({ from, to, sector, assignee, module: mod, channel, revenda = 'separar' }) {
+async function gestao({ from, to, sector, assignee, module: mod, channel, revenda = 'separar', origem = '' }) {
+  const useLmi = origem !== 'conectdesk';
+  const useCd = origem !== 'logmein';
   if (!isDate(from) || !isDate(to) || from > to) throw fail(400, 'Período inválido.');
   const start = new Date(`${from}T00:00:00${OFFSET}`).toISOString();
   const end = new Date(`${to}T23:59:59.999${OFFSET}`).toISOString();
   const spanDays = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
   if (spanDays > 366) throw fail(400, 'Período máximo: 1 ano.');
   const inPeriod = (iso) => !!iso && iso >= start && iso <= end;
-  const users = await db.all('SELECT id, name, logmein_tech_id FROM users');
+  const users = await db.all('SELECT id, name, logmein_tech_id, conectdesk_name FROM users');
   const userName = new Map(users.map((u) => [u.id, u.name]));
   const userByTech = new Map(users.filter((u) => u.logmein_tech_id).map((u) => [String(u.logmein_tech_id), u]));
   const userIdByName = new Map(users.map((u) => [u.name, u.id]));
+  // Técnicos do ConectDesk vêm só pelo nome: "Nome no ConectDesk" da Equipe ou o nome do cadastro (sem acento/maiúsculas).
+  const userIdByCdName = new Map();
+  for (const u of users) if (u.name && !userIdByCdName.has(normName(u.name))) userIdByCdName.set(normName(u.name), u.id);
+  for (const u of users) if (u.conectdesk_name) userIdByCdName.set(normName(u.conectdesk_name), u.id);
 
   // ---------- tickets (abertos/concluídos no período + bugs ainda em Qualidade/DEV) ----------
   const filters = [];
@@ -235,18 +248,19 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     "SELECT session_id, start_at, status, tech_id, tech_name, waiting_sec, active_sec, work_sec FROM rescue_sessions WHERE area = 'session' AND start_at BETWEEN ? AND ?",
     [start, end]
   );
-  for (const r of rescueRows) {
+  for (const r of useLmi ? rescueRows : []) {
     if (facts.has(r.session_id)) continue;
     // "Work Time" do Rescue = worktime do envio automático (tempo de atendimento). "Active Time" é bem maior
     // (conferido em produção: mediana 52 min × 6 min) e não mede o atendimento.
     facts.set(r.session_id, { id: r.session_id, entry: r.start_at, wait: r.waiting_sec, active: r.work_sec || null, techId: r.tech_id, techName: r.tech_name, source: 'api' });
   }
   const lmiRows = await db.all(
-    'SELECT session_id, tech_id, tech_name, user_id, raw, started_at, ended_at, status, discard_reason FROM logmein_sessions WHERE started_at BETWEEN ? AND ? ORDER BY id',
+    'SELECT session_id, source, tech_id, tech_name, user_id, raw, started_at, ended_at, status, discard_reason FROM logmein_sessions WHERE started_at BETWEEN ? AND ? ORDER BY id',
     [start, end]
-  );
+  ).then((rows) => rows.filter((r) => (r.source === 'conectdesk' ? useCd : useLmi)));
   for (const r of lmiRows) {
     if (String(r.session_id).startsWith('TESTE')) continue;
+    if (r.source === 'conectdesk') continue; // os tempos do ConectDesk vêm da API (abaixo)
     const f = rawOf(r);
     const waitSec = num(f.waitingtime);
     const pick = f.pickuptime ? Date.parse(String(f.pickuptime).replace(' ', 'T') + 'Z') : null;
@@ -264,15 +278,43 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     const entry = new Date(new Date(r.started_at).getTime() - (waitSec || 0) * 1000).toISOString();
     facts.set(r.session_id, { id: r.session_id, entry, wait: waitSec, active: r.ended_at ? active : null, techId: r.tech_id, techName: r.tech_name, source: 'post' });
   }
+  // ---------- atendimentos do ConectDesk (API de integração): espera, duração e desistências ----------
+  const cdRows = useCd
+    ? await db.all('SELECT id, numero, status, tecnico, criado_em, inicio, fim, espera_sec, atendimento_sec, avaliacao FROM conectdesk_sessions WHERE criado_em BETWEEN ? AND ?', [start, end])
+    : [];
+  const cdMissed = [];
+  const ratings = [];
+  for (const r of cdRows) {
+    if (r.status === 'aguardando') continue;
+    if (!r.inicio) {
+      // encerrado sem nenhum técnico ter atendido = cliente saiu da fila
+      if (r.fim) cdMissed.push({ session_id: `cd:${r.id}`, start_at: r.criado_em, waiting_sec: r.espera_sec, total_sec: r.espera_sec });
+      continue;
+    }
+    const id = r.numero || `cd:${r.id}`;
+    facts.set(id, { id, entry: r.criado_em, wait: r.espera_sec, active: r.fim ? r.atendimento_sec || null : null, techId: null, techName: r.tecnico, cdTech: true, source: 'conectdesk' });
+    if (r.avaliacao) {
+      try {
+        const a = JSON.parse(r.avaliacao);
+        if (a && a.nota !== null && a.nota !== undefined) ratings.push(a);
+      } catch {}
+    }
+  }
   const sessions = [...facts.values()];
   const waits = sessions.map((s) => s.wait).filter((v) => v !== null && v !== undefined && v >= 0);
   const actives = sessions.map((s) => s.active).filter((v) => v && v > 0);
-  const missed = await db.all("SELECT session_id, start_at, waiting_sec, total_sec FROM rescue_sessions WHERE area = 'missed' AND start_at BETWEEN ? AND ?", [start, end]);
+  const missed = [...(useLmi ? await db.all("SELECT session_id, start_at, waiting_sec, total_sec FROM rescue_sessions WHERE area = 'missed' AND start_at BETWEEN ? AND ?", [start, end]) : []), ...cdMissed];
   const missedIds = new Set(missed.map((m) => m.session_id));
   const missedWait = missed.map((m) => m.waiting_sec ?? m.total_sec).filter((v) => v !== null && v !== undefined);
-  const apiOn = !!(await db.getSetting('rescue_authcode'));
-  const attended = sessions.filter((s) => !missedIds.has(s.id)).length;
-  const abandonRate = apiOn && missed.length + attended ? missed.length / (missed.length + attended) : null;
+  const cdOn = !!(await db.getSetting('conectdesk_key')) || cdRows.length > 0;
+  const apiOn = (useLmi && !!(await db.getSetting('rescue_authcode'))) || (useCd && cdOn);
+  // Taxa de desistência só sobre as origens que informam desistências (API do Rescue ligada; ConectDesk sempre).
+  const lmiApi = useLmi && !!(await db.getSetting('rescue_authcode'));
+  const attendedLmi = lmiApi ? sessions.filter((s) => s.source !== 'conectdesk' && !missedIds.has(s.id)).length : 0;
+  const attendedCd = sessions.filter((s) => s.source === 'conectdesk').length;
+  const missedCount = (lmiApi ? missed.length - cdMissed.length : 0) + cdMissed.length;
+  const abandonBase = missedCount + attendedLmi + attendedCd;
+  const abandonRate = apiOn && abandonBase ? missedCount / abandonBase : null;
   const ticketBySession = new Map();
   for (const t of all) if (t.session_id) ticketBySession.set(String(t.session_id).trim(), t);
   const sessionOf = (t) => (t.session_id ? facts.get(String(t.session_id).trim()) : null);
@@ -339,7 +381,7 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
   for (const t of opened) techRow(t.assignee_id).tickets++;
   for (const s of sessions) {
     const u = s.techId && userByTech.get(String(s.techId));
-    const uid = u ? u.id : userIdByName.get(s.techName);
+    const uid = u ? u.id : s.cdTech ? userIdByCdName.get(normName(s.techName)) : userIdByName.get(s.techName);
     if (!uid && !s.techName) continue;
     const r = techRow(uid, s.techName);
     r.sessions++;
@@ -428,7 +470,14 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     spanDays,
     revenda,
     apiOn,
-    dataSince: (await db.one('SELECT MIN(started_at) AS d FROM logmein_sessions')).d,
+    origem,
+    cdOn,
+    bySource: { logmein: sessions.filter((s) => s.source !== 'conectdesk').length, conectdesk: attendedCd, cdMissed: cdMissed.length },
+    rating: ratings.length
+      ? { n: ratings.length, avg: mean(ratings.map((a) => Number(a.nota))), resolved: ratings.filter((a) => a.problema_resolvido === true).length / ratings.length }
+      : null,
+    cdSince: (await db.one('SELECT MIN(criado_em) AS d FROM conectdesk_sessions')).d,
+    dataSince: (await db.one('SELECT MIN(started_at) AS d FROM logmein_sessions WHERE source IS NULL OR source <> ?', ['conectdesk'])).d,
     apiSince: (await db.one('SELECT MIN(start_at) AS d FROM rescue_sessions')).d,
     overview: {
       tickets: opened.length,
