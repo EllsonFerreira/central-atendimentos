@@ -337,6 +337,15 @@ app.put('/api/users/:id', wrap(async (req, res) => {
       await db.all('UPDATE users SET username = ? WHERE id = ?', [username, id]);
     }
   }
+  // E-mail: só administradores alteram (é por ele que o técnico do ConectDesk é reconhecido).
+  if (req.user.role === 'admin' && req.body.email !== undefined) {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'E-mail inválido.');
+    if (email !== String(u.email || '').toLowerCase()) {
+      if (await db.one('SELECT id FROM users WHERE email = ? AND id <> ?', [email, id])) throw fail(400, 'E-mail já cadastrado para outra pessoa.');
+      await db.all('UPDATE users SET email = ? WHERE id = ?', [email, id]);
+    }
+  }
   await db.all('UPDATE users SET name = ?, trello_username = ?, role = ?, active = ?, sector_id = ? WHERE id = ?', [
     (name || u.name).trim(),
     trello_username !== undefined ? cleanTrello(trello_username) : u.trello_username,
