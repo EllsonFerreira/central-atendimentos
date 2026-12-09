@@ -257,6 +257,8 @@ async function init() {
   await addColumn('tickets', 'revenda_info', 'TEXT'); // revenda trouxe o problema e o que já tentou: sim / parcial / nao
   await addColumn('logmein_sessions', 'source', 'TEXT'); // origem da sessão: NULL = LogMeIn, 'conectdesk' = ConectDesk
   await addColumn('users', 'conectdesk_name', 'TEXT'); // nome do técnico no ConectDesk, quando diferente do nome daqui
+  await addColumn('conectdesk_sessions', 'encerrado_por', 'TEXT'); // cliente / tempo_esgotado / sistema / tecnico (encerrados sem atendimento)
+  await addColumn('conectdesk_sessions', 'tecnico_email', 'TEXT'); // e-mail do técnico no ConectDesk (liga ao cadastro da Equipe)
   await addColumn('tickets', 'revenda_resolucao', 'TEXT'); // orientamos a revenda / fizemos pela revenda // descarte: 'manual' ou 'auto' (7 dias sem movimentação)
   // A primeira versão exigia ID de sessão único; agora cada técnico da sessão tem o próprio registro.
   if (usePg)

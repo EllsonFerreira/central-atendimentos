@@ -4,7 +4,7 @@
 //  - fica guardado em conectdesk_sessions (relatórios: espera, duração, desistências, avaliação);
 //  - atendido a partir da conexão: vira rascunho de ticket de cada técnico que passou por ele, na mesma lista das
 //    sessões do LogMeIn (logmein_sessions com source = 'conectdesk'); ao terminar, a conversa vai para o ticket.
-// O técnico é reconhecido pelo nome (a API ainda não manda ID nem e-mail): "Nome no ConectDesk" da Equipe ou o nome do cadastro.
+// O técnico é reconhecido pelo e-mail (tecnico_email = e-mail do cadastro); sem ele, pelo "Nome no ConectDesk" da Equipe ou pelo nome.
 const db = require('./db');
 const logmein = require('./logmein');
 
@@ -107,27 +107,37 @@ async function disconnect() {
 }
 
 // ---------- técnicos ----------
+// O técnico é reconhecido pelo e-mail (tecnico_email = e-mail do cadastro na Central); sem e-mail igual, pelo nome
+// ("Nome no ConectDesk" da Equipe ou o nome do cadastro).
 let userCache = null;
-async function usersByName() {
-  if (userCache && userCache.at > Date.now() - 60000) return userCache.map;
-  const map = new Map();
-  const users = await db.all('SELECT id, name, conectdesk_name FROM users WHERE active = 1');
-  for (const u of users) if (u.name && !map.has(logmein.norm(u.name))) map.set(logmein.norm(u.name), u.id);
-  for (const u of users) if (u.conectdesk_name) map.set(logmein.norm(u.conectdesk_name), u.id); // o nome no ConectDesk prevalece
-  userCache = { at: Date.now(), map };
-  return map;
+async function techUsers() {
+  if (userCache && userCache.at > Date.now() - 60000) return userCache;
+  const byName = new Map();
+  const byEmail = new Map();
+  const users = await db.all('SELECT id, name, email, conectdesk_name FROM users WHERE active = 1');
+  for (const u of users) if (u.name && !byName.has(logmein.norm(u.name))) byName.set(logmein.norm(u.name), u.id);
+  for (const u of users) if (u.conectdesk_name) byName.set(logmein.norm(u.conectdesk_name), u.id); // o nome no ConectDesk prevalece
+  for (const u of users) if (u.email) byEmail.set(String(u.email).trim().toLowerCase(), u.id);
+  userCache = { at: Date.now(), byName, byEmail };
+  return userCache;
 }
 const clearUserCache = () => (userCache = null);
+const emailOf = (t) => String((t && t.tecnico_email) || '').trim().toLowerCase();
+async function userFor(t) {
+  const u = await techUsers();
+  return (emailOf(t) && u.byEmail.get(emailOf(t))) || u.byName.get(logmein.norm(t.tecnico)) || null;
+}
 // Aviso da configuração: só quem continua sem cadastro (quem já foi ligado na Equipe sai da lista).
 async function stillUnmatched() {
-  const users = await usersByName();
-  return (await getJson('conectdesk_unmatched', [])).filter((x) => !users.has(logmein.norm(x.name)));
+  const out = [];
+  for (const x of await getJson('conectdesk_unmatched', [])) if (!(await userFor({ tecnico: x.name, tecnico_email: x.email }))) out.push(x);
+  return out;
 }
 
-async function noteUnmatched(name) {
+async function noteUnmatched(t) {
   const list = await getJson('conectdesk_unmatched', []);
-  if (list.some((x) => x.name === name)) return;
-  list.unshift({ name, at: now() });
+  if (list.some((x) => x.name === t.tecnico)) return;
+  list.unshift({ name: t.tecnico, email: emailOf(t) || null, at: now() });
   await db.setSetting('conectdesk_unmatched', JSON.stringify(list.slice(0, 30)));
 }
 
@@ -176,14 +186,16 @@ async function saveSession(a) {
     a.avaliacao ? JSON.stringify(a.avaliacao) : null,
     a.alterado_em || null,
     ts,
+    a.encerrado_por || null,
+    emailOf(a) || null,
   ];
   await db.all(
-    `INSERT INTO conectdesk_sessions (id, numero, status, setor, grupo, tecnico, cliente, problema, criado_em, inicio, fim, espera_sec, atendimento_sec, avaliacao, alterado_em, synced_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO conectdesk_sessions (id, numero, status, setor, grupo, tecnico, cliente, problema, criado_em, inicio, fim, espera_sec, atendimento_sec, avaliacao, alterado_em, synced_at, encerrado_por, tecnico_email)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET numero = excluded.numero, status = excluded.status, setor = excluded.setor, grupo = excluded.grupo,
        tecnico = excluded.tecnico, cliente = excluded.cliente, problema = excluded.problema, criado_em = excluded.criado_em, inicio = excluded.inicio,
        fim = excluded.fim, espera_sec = excluded.espera_sec, atendimento_sec = excluded.atendimento_sec, avaliacao = excluded.avaliacao,
-       alterado_em = excluded.alterado_em, synced_at = excluded.synced_at`,
+       alterado_em = excluded.alterado_em, synced_at = excluded.synced_at, encerrado_por = excluded.encerrado_por, tecnico_email = excluded.tecnico_email`,
     [a.id, ...vals]
   );
 }
@@ -194,22 +206,24 @@ async function syncDrafts(a, detail, ctx) {
   const sid = String(f.sessionid);
   const ended = a.status === 'encerrado' || a.status === 'desconectado' ? a.encerrado_em || now() : null;
   const segs = (detail.tecnicos || []).filter((t) => t.tecnico);
-  if (!segs.length && a.tecnico) segs.push({ tecnico: a.tecnico, iniciado_em: a.primeiro_atendimento_em });
+  if (!segs.length && a.tecnico) segs.push({ tecnico: a.tecnico, tecnico_email: a.tecnico_email, tecnico_id: a.tecnico_id, iniciado_em: a.primeiro_atendimento_em });
   const order = [];
   for (const s of segs) if (!order.some((o) => o.tecnico === s.tecnico)) order.push(s);
   const rows = await db.all("SELECT * FROM logmein_sessions WHERE session_id = ? AND source = 'conectdesk' ORDER BY id", [sid]);
-  const users = await usersByName();
   const ts = now();
   let changed = false;
   for (const [i, s] of order.entries()) {
     const techKey = `cd:${logmein.norm(s.tecnico)}`;
     const mine = (detail.tecnicos || []).filter((t) => t.tecnico === s.tecnico);
     const workSec = mine.reduce((n, t) => n + (Number(t.duracao_segundos) || 0), 0) || Number(a.tempo_atendimento_segundos) || 0;
-    const raw = { ...f, techname: s.tecnico, worktime: String(workSec) };
+    // Transferência: quem passou e o comentário (mesmo formato do LogMeIn: "Nome: comentário").
+    const prevSeg = i > 0 ? segs.slice(0, segs.indexOf(s)).reverse().find((t) => t.tecnico !== s.tecnico) : null;
+    const transfer = prevSeg ? (prevSeg.comentario_transferencia ? `${prevSeg.tecnico}: ${prevSeg.comentario_transferencia}` : prevSeg.tecnico) : '';
+    const raw = { ...f, techname: s.tecnico, tech_email: emailOf(s) || undefined, tech_cd_id: s.tecnico_id ?? undefined, worktime: String(workSec), ...(transfer ? { transferido: transfer } : {}) };
     const existing = rows.find((r) => r.tech_id === techKey);
     if (!existing) {
-      const userId = users.get(logmein.norm(s.tecnico)) || null;
-      if (!userId) await noteUnmatched(s.tecnico);
+      const userId = await userFor(s);
+      if (!userId) await noteUnmatched(s);
       await db.all(
         `INSERT INTO logmein_sessions (session_id, source, tech_id, tech_name, user_id, customer_name, customer_fields, client_id, notes, work_time, raw, status, transferred_by, started_at, ended_at, created_at, updated_at)
          VALUES (?, 'conectdesk', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -224,7 +238,7 @@ async function syncDrafts(a, detail, ctx) {
           ended && workSec ? hmsShort(workSec) : null,
           JSON.stringify(raw),
           userId ? 'pendente' : 'ignorado',
-          i > 0 ? order[i - 1].tecnico : null,
+          prevSeg ? prevSeg.tecnico : null,
           s.iniciado_em || a.primeiro_atendimento_em || ts,
           ended,
           ts,
@@ -236,8 +250,9 @@ async function syncDrafts(a, detail, ctx) {
       continue;
     }
     // Técnico ligado depois (ex.: "Nome no ConectDesk" preenchido na Equipe): o rascunho passa a ser dele.
-    if (existing.status === 'ignorado' && users.get(logmein.norm(s.tecnico))) {
-      await db.all("UPDATE logmein_sessions SET user_id = ?, status = 'pendente', updated_at = ? WHERE id = ?", [users.get(logmein.norm(s.tecnico)), ts, existing.id]);
+    const linked = existing.status === 'ignorado' ? await userFor(s) : null;
+    if (linked) {
+      await db.all("UPDATE logmein_sessions SET user_id = ?, status = 'pendente', updated_at = ? WHERE id = ?", [linked, ts, existing.id]);
       existing.status = 'pendente';
     }
     const justEnded = ended && !existing.ended_at;

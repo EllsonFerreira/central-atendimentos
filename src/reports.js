@@ -208,11 +208,12 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
   const spanDays = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
   if (spanDays > 366) throw fail(400, 'Período máximo: 1 ano.');
   const inPeriod = (iso) => !!iso && iso >= start && iso <= end;
-  const users = await db.all('SELECT id, name, logmein_tech_id, conectdesk_name FROM users');
+  const users = await db.all('SELECT id, name, email, logmein_tech_id, conectdesk_name FROM users');
   const userName = new Map(users.map((u) => [u.id, u.name]));
   const userByTech = new Map(users.filter((u) => u.logmein_tech_id).map((u) => [String(u.logmein_tech_id), u]));
   const userIdByName = new Map(users.map((u) => [u.name, u.id]));
-  // Técnicos do ConectDesk vêm só pelo nome: "Nome no ConectDesk" da Equipe ou o nome do cadastro (sem acento/maiúsculas).
+  // Técnicos do ConectDesk: pelo e-mail (igual ao do cadastro); sem ele, pelo "Nome no ConectDesk" ou nome (sem acento/maiúsculas).
+  const userIdByEmail = new Map(users.filter((u) => u.email).map((u) => [String(u.email).trim().toLowerCase(), u.id]));
   const userIdByCdName = new Map();
   for (const u of users) if (u.name && !userIdByCdName.has(normName(u.name))) userIdByCdName.set(normName(u.name), u.id);
   for (const u of users) if (u.conectdesk_name) userIdByCdName.set(normName(u.conectdesk_name), u.id);
@@ -280,19 +281,21 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
   }
   // ---------- atendimentos do ConectDesk (API de integração): espera, duração e desistências ----------
   const cdRows = useCd
-    ? await db.all('SELECT id, numero, status, tecnico, criado_em, inicio, fim, espera_sec, atendimento_sec, avaliacao FROM conectdesk_sessions WHERE criado_em BETWEEN ? AND ?', [start, end])
+    ? await db.all('SELECT id, numero, status, tecnico, tecnico_email, criado_em, inicio, fim, espera_sec, atendimento_sec, avaliacao, encerrado_por FROM conectdesk_sessions WHERE criado_em BETWEEN ? AND ?', [start, end])
     : [];
   const cdMissed = [];
+  let cdDropped = 0; // encerrados sem atendimento pelo sistema (queda) ou pelo técnico: não são desistência do cliente
   const ratings = [];
   for (const r of cdRows) {
     if (r.status === 'aguardando') continue;
     if (!r.inicio) {
-      // encerrado sem nenhum técnico ter atendido = cliente saiu da fila
-      if (r.fim) cdMissed.push({ session_id: `cd:${r.id}`, start_at: r.criado_em, waiting_sec: r.espera_sec, total_sec: r.espera_sec });
+      // encerrado sem nenhum técnico ter atendido: desistência do cliente (ou fila expirada); sem motivo = dados antigos
+      if (r.fim && (r.encerrado_por === 'sistema' || r.encerrado_por === 'tecnico')) cdDropped++;
+      else if (r.fim) cdMissed.push({ session_id: `cd:${r.id}`, start_at: r.criado_em, waiting_sec: r.espera_sec, total_sec: r.espera_sec });
       continue;
     }
     const id = r.numero || `cd:${r.id}`;
-    facts.set(id, { id, entry: r.criado_em, wait: r.espera_sec, active: r.fim ? r.atendimento_sec || null : null, techId: null, techName: r.tecnico, cdTech: true, source: 'conectdesk' });
+    facts.set(id, { id, entry: r.criado_em, wait: r.espera_sec, active: r.fim ? r.atendimento_sec || null : null, techId: null, techName: r.tecnico, techEmail: r.tecnico_email, cdTech: true, source: 'conectdesk' });
     if (r.avaliacao) {
       try {
         const a = JSON.parse(r.avaliacao);
@@ -381,7 +384,7 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
   for (const t of opened) techRow(t.assignee_id).tickets++;
   for (const s of sessions) {
     const u = s.techId && userByTech.get(String(s.techId));
-    const uid = u ? u.id : s.cdTech ? userIdByCdName.get(normName(s.techName)) : userIdByName.get(s.techName);
+    const uid = u ? u.id : s.cdTech ? (s.techEmail && userIdByEmail.get(s.techEmail)) || userIdByCdName.get(normName(s.techName)) : userIdByName.get(s.techName);
     if (!uid && !s.techName) continue;
     const r = techRow(uid, s.techName);
     r.sessions++;
@@ -472,7 +475,7 @@ async function gestao({ from, to, sector, assignee, module: mod, channel, revend
     apiOn,
     origem,
     cdOn,
-    bySource: { logmein: sessions.filter((s) => s.source !== 'conectdesk').length, conectdesk: attendedCd, cdMissed: cdMissed.length },
+    bySource: { logmein: sessions.filter((s) => s.source !== 'conectdesk').length, conectdesk: attendedCd, cdMissed: cdMissed.length, cdDropped },
     rating: ratings.length
       ? { n: ratings.length, avg: mean(ratings.map((a) => Number(a.nota))), resolved: ratings.filter((a) => a.problema_resolvido === true).length / ratings.length }
       : null,
