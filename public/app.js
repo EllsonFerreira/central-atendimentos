@@ -1861,7 +1861,7 @@ function userDialog(u, after) {
      <div class="field"><label>Nome *</label><input name="name" required value="${esc(u.name || '')}"></div>
      <div class="row">
        <div class="field"><label>Usuário (login) *</label><input name="username" required value="${esc(u.username || '')}" ${USERNAME_ATTRS} placeholder="ex.: joao.silva"></div>
-       ${editing ? `<div class="field"><label>E-mail</label><input value="${esc(u.email)}" disabled></div>` : '<div class="field"><label>E-mail *</label><input name="email" type="email" required></div>'}
+       <div class="field"><label>E-mail *</label><input name="email" type="email" required value="${esc(u.email || '')}"></div>
      </div>
      <div class="row">
        <div class="field"><label>Setor *</label><select name="sector_id" required>${sectorOpts(u.sector_id)}</select></div>
@@ -1878,7 +1878,7 @@ function userDialog(u, after) {
      <p class="muted small" style="margin-top:-4px">Com o ID do LogMeIn, cada sessão que o técnico abrir no Rescue chega aqui como um ticket pré-pronto em <b>Sessões remotas</b>.
        O ID fica no Admin Center do Rescue, na guia <b>Organização</b>, ao selecionar o técnico.</p>
      <div class="field"><label>Nome no ConectDesk <span class="muted">(só se for diferente do nome acima)</span></label><input name="conectdesk_name" value="${esc(u.conectdesk_name || '')}" maxlength="120" autocomplete="off" placeholder="como aparece no cadastro de usuários do ConectDesk"></div>
-     <p class="muted small" style="margin-top:-4px">O ConectDesk identifica o técnico pelo nome (sem diferenciar acentos e maiúsculas). Se o nome lá for diferente do nome aqui, informe-o acima.</p>
+     <p class="muted small" style="margin-top:-4px">O técnico do ConectDesk é reconhecido pelo <b>e-mail</b> (use o mesmo do cadastro no ConectDesk). Sem e-mail igual, vale o nome (sem diferenciar acentos e maiúsculas): se o nome lá for diferente do nome aqui, informe-o acima.</p>
      <div class="field"><label>${editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial * (mín. 8)'}</label><input name="password" type="password" minlength="8" ${editing ? '' : 'required'} autocomplete="new-password"></div>
      ${editing ? `<label class="check" style="margin-bottom:14px"><input type="checkbox" name="active" value="1" ${u.active ? 'checked' : ''}> Ativo</label>` : ''}
      <p class="muted small">Usuário do Trello é opcional: o técnico usa a plataforma normalmente sem ele, e os cards já recebem a etiqueta "Técnico: nome".
