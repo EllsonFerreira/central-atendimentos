@@ -2501,7 +2501,8 @@ const sourceNote = (r) => {
   if (r.origem !== 'logmein' && r.cdOn) parts.push(`ConectDesk (API de integração)${r.cdSince ? `, desde ${fmt(r.cdSince).slice(0, 10)}` : ''}`);
   const bs = r.bySource || {};
   const counts = r.origem ? '' : bs.logmein != null || bs.conectdesk != null ? ` Sessões no período: ${nf(bs.logmein || 0)} LogMeIn · ${nf(bs.conectdesk || 0)} ConectDesk.` : '';
-  return `Sessões remotas: ${parts.join(' + ') || 'nenhuma fonte conectada'}.${counts}`;
+  const dropped = r.origem !== 'logmein' && bs.cdDropped ? ` ${nf(bs.cdDropped)} atendimento(s) do ConectDesk encerrados sem atendimento pelo sistema ou pelo técnico ficaram fora das desistências.` : '';
+  return `Sessões remotas: ${parts.join(' + ') || 'nenhuma fonte conectada'}.${counts}${dropped}`;
 };
 const apiOffNote = (r) =>
   r.apiOn
